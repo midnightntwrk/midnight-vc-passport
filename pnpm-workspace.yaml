@@ -30,6 +30,10 @@ trustPolicyExclude: []
 # manifest's registry-clean dependency policy is unaffected.
 overrides:
   nanoid: 3.3.18
+  # Patched versions for high-severity transitive development-tool advisories.
+  source-map-js: 1.2.2
+  brace-expansion@1: 1.1.21
+  brace-expansion@5: 5.0.12
   # Advisory-driven transitive override: GHSA-2883-xcg3-v3hh (high) is patched
   # in js-yaml 4.3.2; the lockfile had resolved 4.3.1 (via eslint/espree).
   # 4.3.2 carries npm provenance attestations. Dev-tooling scope only.
