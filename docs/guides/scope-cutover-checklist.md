@@ -39,8 +39,11 @@ or artifact identity; the independent verification above remains mandatory.
 Obtain the exact candidate version, intended tag, source commit, successful
 VC build/run URL and its **new-scope** `credential-compact` tarball from the
 VC release owner. Do not infer these values from the `latest` tag or rewrite
-a legacy-scope tarball locally. In the commands below, set `VERSION`, `TAG`
-and `VC_ARCHIVE` from that handoff; retain the handoff and command output as
+a legacy-scope tarball locally. Historical run `46010514899`, artifact
+`vc-npm-release-1.0.0-rc2`, contains old-scope tarballs and is not the
+new-scope rc2 build artifact. In the commands below, set `VERSION`, `TAG`,
+`VC_ARCHIVE` (an absolute path), `VC_SOURCE_SHA` (the full commit SHA) and
+`VC_RUN_URL` from the handoff. Retain the handoff and command output as
 release evidence. Do not run these commands with untrusted shell input.
 
 ```sh
@@ -48,10 +51,28 @@ set -euo pipefail
 : "${VERSION:?set the verified VC candidate version}"
 : "${TAG:?set the intended npm dist-tag}"
 : "${VC_ARCHIVE:?set the VC-produced new-scope tarball path}"
+: "${VC_SOURCE_SHA:?set the full VC source commit SHA}"
+: "${VC_RUN_URL:?set the VC build run URL}"
+case "$VC_ARCHIVE" in /*) ;; *) echo 'VC_ARCHIVE must be an absolute path' >&2; exit 1 ;; esac
+[[ "$VC_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+[[ "$VC_RUN_URL" =~ ^https://github[.]com/midnightntwrk/midnight-verifiable-credentials/actions/runs/[0-9]+$ ]]
 PACKAGE='@midnightntwrk/credential-compact'
-test "$(npm view "$PACKAGE" "dist-tags.$TAG" --registry https://registry.npmjs.org/)" = "$VERSION"
+printf 'VC source commit: %s\nVC build run: %s\nVC archive: %s\n' "$VC_SOURCE_SHA" "$VC_RUN_URL" "$VC_ARCHIVE"
+printf 'Package: %s\nExpected version: %s\nRequested tag: %s\n' "$PACKAGE" "$VERSION" "$TAG"
+tar -xOzf "$VC_ARCHIVE" package/package.json | node -e '
+  const fs = require("node:fs");
+  const p = JSON.parse(fs.readFileSync(0, "utf8"));
+  if (p.name !== process.argv[1] || p.version !== process.argv[2]) {
+    throw new Error(`archive manifest mismatch: ${p.name}@${p.version}`);
+  }
+  console.log(`VC archive manifest: ${p.name}@${p.version}`);
+' "$PACKAGE" "$VERSION"
+TAG_VERSION="$(npm view "$PACKAGE" "dist-tags.$TAG" --registry https://registry.npmjs.org/)"
+printf 'Observed tag %s: %s\n' "$TAG" "$TAG_VERSION"
+test "$TAG_VERSION" = "$VERSION"
 INTEGRITY="$(npm view "$PACKAGE@$VERSION" dist.integrity --registry https://registry.npmjs.org/)"
 TARBALL_URL="$(npm view "$PACKAGE@$VERSION" dist.tarball --registry https://registry.npmjs.org/)"
+printf 'Registry tarball URL: %s\nRegistry SRI: %s\n' "$TARBALL_URL" "$INTEGRITY"
 case "$TARBALL_URL" in
   https://registry.npmjs.org/@midnightntwrk/credential-compact/-/*) ;;
   *) echo 'Unexpected registry tarball URL' >&2; exit 1 ;;
@@ -60,9 +81,12 @@ REGISTRY_ARCHIVE="$(mktemp "${TMPDIR:-/tmp}/vc-registry.XXXXXX")"
 trap 'rm -f -- "$REGISTRY_ARCHIVE"' EXIT
 curl --fail --silent --show-error "$TARBALL_URL" -o "$REGISTRY_ARCHIVE"
 ACTUAL_INTEGRITY="sha512-$(openssl dgst -sha512 -binary "$REGISTRY_ARCHIVE" | openssl base64 -A)"
+VC_INTEGRITY="sha512-$(openssl dgst -sha512 -binary "$VC_ARCHIVE" | openssl base64 -A)"
+printf 'Downloaded tarball SRI: %s\nVC artifact SRI: %s\n' "$ACTUAL_INTEGRITY" "$VC_INTEGRITY"
 test "$ACTUAL_INTEGRITY" = "$INTEGRITY"
-node tooling/scripts/npm-package-identity.mjs --tarball "$VC_ARCHIVE" \
-  --integrity "$INTEGRITY" --tarball-url "$TARBALL_URL"
+test "$VC_INTEGRITY" = "$INTEGRITY"
+cmp -s "$VC_ARCHIVE" "$REGISTRY_ARCHIVE"
+printf 'PASS: tag, manifest, registry SRI and raw artifact bytes match.\n'
 rm -f -- "$REGISTRY_ARCHIVE"
 trap - EXIT
 ```
@@ -73,6 +97,6 @@ dependencies and expected Compact exports; compare its contents with the
 published package. Independently verify the registry provenance signature and
 build identity against the trusted VC workflow, repository, source commit and
 run. An attestation URL or matching hash alone is not provenance verification.
-The tarball comparison tolerates tar-header differences but not changed
-package contents or executable bits. Then carry out the frozen-install, build,
+The direct publisher must publish the exact tested tarball: content-equivalent
+repacks and changed tar headers are not accepted. Then carry out the frozen-install, build,
 consumer and hosted-CI gates above before proposing a release.
