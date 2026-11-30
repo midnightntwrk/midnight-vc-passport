@@ -271,11 +271,13 @@ a version it can never be replaced — so **inspect the registry before
 re-dispatching**:
 
 ```sh
-npm view @midnight-ntwrk/midnight-vc-passport@<version> --json
+npm view @midnightntwrk/midnight-vc-passport@<version> --json
 ```
 
-A re-dispatch never republishes an existing version; it starts from a fresh
-preflight.
+A re-dispatch never republishes an existing version. The direct new-scope
+publisher requires the existing version's payload and requested tag to match
+the packed release before treating it as a no-op. Investigate any mismatch and
+involve `@midnightntwrk/mn-sre` if the release evidence is uncertain.
 
 - **Rejected:** if the registry has no such version, fix the cause (for a
   403/404 at the publish step, re-check the four Trusted Publisher mapping
@@ -293,9 +295,9 @@ preflight.
 - **Drifted dist-tag:** the pipeline **cannot repair dist-tags** (trusted
   publishing authorizes publication only) — a drift fails the run. Escalate
   to an npm organization owner (`@midnightntwrk/mn-sre`) to repair manually:
-  `npm dist-tag add @midnight-ntwrk/midnight-vc-passport@<version> <tag>`,
-  then re-dispatch (which verifies the repair as a no-op). Never repair a tag
-  onto a version the pipeline did not publish and verify.
+  `npm dist-tag add @midnightntwrk/midnight-vc-passport@<version> <tag>`,
+  then verify the repair independently. Never repair a tag onto a version the
+  pipeline did not publish and verify.
 - **Payload mismatch:** the registry holds a different payload under the
   version than the run packed. Do not retry; treat it as an incident.
 - **A bad version is live:** within 72 hours of publication, `npm unpublish`
