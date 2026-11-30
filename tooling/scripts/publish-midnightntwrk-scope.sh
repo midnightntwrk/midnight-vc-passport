@@ -22,7 +22,7 @@ fi
 
 view_stderr="${work}/npm-view-stderr"
 view_or_missing() {
-  if npm view "$1" "$2" --registry "${registry}" 2>"${view_stderr}"; then
+  if npm view "$1" "$2" --registry "${registry}" --prefer-online --userconfig /dev/null --globalconfig /dev/stdin 2>"${view_stderr}"; then
     return 0
   fi
   if grep -Eq '(E404|404 Not Found)' "${view_stderr}"; then
@@ -44,6 +44,7 @@ missing=()
 publish_stages=()
 publish_names=()
 publish_versions=()
+existing=()
 for index in "${!tarballs[@]}"; do
   stage="${work}/${index}"
   mkdir -p "${stage}"
@@ -58,7 +59,7 @@ for index in "${!tarballs[@]}"; do
   new_name="@midnightntwrk/${old_name#@midnight-ntwrk/}"
 
   if view_or_missing "${new_name}@${version}" version >/dev/null; then
-    echo "${new_name}@${version} is already published; skipping."
+    existing+=("${new_name}@${version}")
     continue
   else
     status=$?
@@ -78,6 +79,11 @@ for index in "${!tarballs[@]}"; do
   publish_versions+=("${version}")
 done
 
+if [[ ${#existing[@]} -gt 0 ]]; then
+  echo "::error::already published: ${existing[*]}. Verify payload and dist-tag independently before retrying; this publisher cannot verify an existing payload."
+  exit 1
+fi
+
 if [[ ${#missing[@]} -gt 0 ]]; then
   echo "::error::not on npmjs yet: ${missing[*]}. Bootstrap-publish each one once and add this workflow as its Trusted Publisher."
   exit 1
@@ -86,5 +92,22 @@ fi
 for index in "${!publish_stages[@]}"; do
   (cd "${publish_stages[$index]}" && npm pkg set name="${publish_names[$index]}" &&
     npm publish --ignore-scripts --access public --provenance --tag "${tag}" --registry "${registry}")
-  echo "Published ${publish_names[$index]}@${publish_versions[$index]} (dist-tag ${tag})."
+  visible=false
+  for attempt in {1..20}; do
+    if actual="$(view_or_missing "${publish_names[$index]}" "dist-tags.${tag}")"; then
+      if [[ "${actual}" == "${publish_versions[$index]}" ]]; then
+        visible=true
+        break
+      fi
+    else
+      status=$?
+      [[ "${status}" -eq 4 ]] || exit "${status}"
+    fi
+    if [[ "${attempt}" -lt 20 ]]; then sleep 15; fi
+  done
+  if [[ "${visible}" != true ]]; then
+    echo "::error::${publish_names[$index]}@${publish_versions[$index]} was accepted but dist-tag ${tag} did not converge; inspect npm before retrying."
+    exit 1
+  fi
+  echo "Published ${publish_names[$index]}@${publish_versions[$index]} (dist-tag ${tag} verified)."
 done
