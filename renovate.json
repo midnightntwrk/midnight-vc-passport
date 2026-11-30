@@ -10,7 +10,7 @@
     {
       "description": "Keep non-major updates separate by dependency",
       "matchUpdateTypes": ["minor", "patch"],
-      "groupName": "{{depName}}",
+      "groupName": null,
       "groupSlug": null
     }
   ]
