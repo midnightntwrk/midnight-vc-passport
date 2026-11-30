@@ -33,3 +33,46 @@ Legacy-scope packages and historical release records remain immutable.
 
 The scope gate enforces a new-scope exact VC pin but does not prove provenance
 or artifact identity; the independent verification above remains mandatory.
+
+## Verify the VC candidate archive
+
+Obtain the exact candidate version, intended tag, source commit, successful
+VC build/run URL and its **new-scope** `credential-compact` tarball from the
+VC release owner. Do not infer these values from the `latest` tag or rewrite
+a legacy-scope tarball locally. In the commands below, set `VERSION`, `TAG`
+and `VC_ARCHIVE` from that handoff; retain the handoff and command output as
+release evidence. Do not run these commands with untrusted shell input.
+
+```sh
+set -euo pipefail
+: "${VERSION:?set the verified VC candidate version}"
+: "${TAG:?set the intended npm dist-tag}"
+: "${VC_ARCHIVE:?set the VC-produced new-scope tarball path}"
+PACKAGE='@midnightntwrk/credential-compact'
+test "$(npm view "$PACKAGE" "dist-tags.$TAG" --registry https://registry.npmjs.org/)" = "$VERSION"
+INTEGRITY="$(npm view "$PACKAGE@$VERSION" dist.integrity --registry https://registry.npmjs.org/)"
+TARBALL_URL="$(npm view "$PACKAGE@$VERSION" dist.tarball --registry https://registry.npmjs.org/)"
+case "$TARBALL_URL" in
+  https://registry.npmjs.org/@midnightntwrk/credential-compact/-/*) ;;
+  *) echo 'Unexpected registry tarball URL' >&2; exit 1 ;;
+esac
+REGISTRY_ARCHIVE="$(mktemp "${TMPDIR:-/tmp}/vc-registry.XXXXXX")"
+trap 'rm -f -- "$REGISTRY_ARCHIVE"' EXIT
+curl --fail --silent --show-error "$TARBALL_URL" -o "$REGISTRY_ARCHIVE"
+ACTUAL_INTEGRITY="sha512-$(openssl dgst -sha512 -binary "$REGISTRY_ARCHIVE" | openssl base64 -A)"
+test "$ACTUAL_INTEGRITY" = "$INTEGRITY"
+node tooling/scripts/npm-package-identity.mjs --tarball "$VC_ARCHIVE" \
+  --integrity "$INTEGRITY" --tarball-url "$TARBALL_URL"
+rm -f -- "$REGISTRY_ARCHIVE"
+trap - EXIT
+```
+
+Stop on any failed command, tag drift, payload difference or missing evidence.
+Inspect the VC archive manifest for the exact new-scope name, version, runtime
+dependencies and expected Compact exports; compare its contents with the
+published package. Independently verify the registry provenance signature and
+build identity against the trusted VC workflow, repository, source commit and
+run. An attestation URL or matching hash alone is not provenance verification.
+The tarball comparison tolerates tar-header differences but not changed
+package contents or executable bits. Then carry out the frozen-install, build,
+consumer and hosted-CI gates above before proposing a release.
