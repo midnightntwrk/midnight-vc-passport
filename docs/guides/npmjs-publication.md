@@ -22,7 +22,7 @@ the new-scope dependency gate and the channel/branch gate
 | `rc`      | `develop` or `main`   | `<base>-rc<N>`                           | `rc`         |
 | `release` | `main` only           | `<base>`                                 | `latest`     |
 
-Versioning is **stateless**: the base semver (`0.1.0`) lives in the root and
+Versioning is **stateless**: the base semver (`1.0.0`) lives in the root and
 package manifests (they must agree, and the workflow fails if they don't); the
 workflow stamps the channel version only into its ephemeral checkout. Nothing
 is committed, tagged, or pushed by a publication; the operator tags the
@@ -152,7 +152,7 @@ Before dispatching any publication, verify:
    workspace appears, stop and fix the catalog first — private evidence
    workspaces (e.g. the smoke consumer) must never be publishable.
 4. **Version and changelog current:** the root and family package manifests
-   carry the same base version (`0.1.0` until the first bump), and the
+   carry the same base version (`1.0.0` for the planned stable release), and the
    `[Unreleased]` sections of both changelogs reflect what is being released.
    A supplied `version` input must equal the manifest base — the manifests are
    the source of truth (stateless versioning).
@@ -163,7 +163,7 @@ Before dispatching any publication, verify:
 2. On the **Actions** tab, choose **Publish** → **Run workflow**:
    - **Branch:** `develop` (`snapshot`, `rc`) or `main` (`rc`, `release`)
    - **Channel:** `snapshot`, `rc`, or `release`
-   - **Version:** the manifest base, e.g. `0.1.0` (optional confirmation)
+   - **Version:** the manifest base, e.g. `1.0.0` (optional confirmation)
    - **rc_index:** e.g. `5` (rc channel only; defaults to 1)
 
    There is no tag input: the run creates no git ref. The tag is pushed

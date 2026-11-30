@@ -301,8 +301,8 @@ consistency).
 
 ## Installing from npmjs
 
-Install the release-candidate line from npmjs (the first stable `0.1.0`
-follows from `main` once the rc line is verified):
+Install the existing release-candidate line from npmjs. The coordinated
+`1.0.0` release remains pending upstream verification and release approval:
 
 ```sh
 npm install @midnightntwrk/midnight-vc-passport@rc

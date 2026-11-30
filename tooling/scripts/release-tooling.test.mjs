@@ -326,7 +326,7 @@ test("prepare-release-version: dry-run reports the rc and leaves manifests untou
   ]);
   assert.equal(result.status, 0, result.stderr);
   const payload = jsonStdout(result);
-  assert.equal(payload.version, "0.1.0-rc1");
+  assert.equal(payload.version, "1.0.0-rc1");
   assert.equal(payload.npmTag, "rc");
   assert.equal(payload.stamped, false);
 
@@ -344,7 +344,7 @@ test("prepare-release-version: snapshot dry-run carries the run/sha suffix", () 
   ]);
   assert.equal(result.status, 0, result.stderr);
   const payload = jsonStdout(result);
-  assert.match(payload.version, /^0\.1\.0-snapshot\.\d+\.[0-9a-f]{7}$/u);
+  assert.match(payload.version, /^1\.0\.0-snapshot\.\d+\.[0-9a-f]{7}$/u);
   assert.equal(payload.npmTag, "snapshot");
 });
 
@@ -378,11 +378,22 @@ test("prepare-release-version: stamps only a sandboxed checkout", () => {
     const stampedPackage = JSON.parse(
       readFileSync(path.join(sandbox, FAMILY_PATH, "package.json"), "utf8"),
     );
-    assert.equal(stampedRoot.version, "0.1.0-rc3");
-    assert.equal(stampedPackage.version, "0.1.0-rc3");
+    assert.equal(stampedRoot.version, "1.0.0-rc3");
+    assert.equal(stampedPackage.version, "1.0.0-rc3");
   } finally {
     rmSync(sandbox, { recursive: true, force: true });
   }
+});
+
+test("prepare-release-version: stable 1.0.0 is confirmed, not overridden", () => {
+  const script = path.join(SCRIPTS, "prepare-release-version.mjs");
+  const correct = node([script, "--channel", "release", "--version", "1.0.0", "--dry-run", "--json"]);
+  assert.equal(correct.status, 0, correct.stderr);
+  assert.equal(jsonStdout(correct).version, "1.0.0");
+  assert.equal(jsonStdout(correct).npmTag, "latest");
+  const mismatch = node([script, "--channel", "release", "--version", "0.1.0", "--dry-run"]);
+  assert.notEqual(mismatch.status, 0);
+  assert.match(mismatch.stderr, /disagrees with the manifest base version/u);
 });
 
 // ---------------------------------------------------------------------------
