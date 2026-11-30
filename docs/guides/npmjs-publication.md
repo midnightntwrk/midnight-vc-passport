@@ -70,13 +70,15 @@ can be created from repository code; both are attested by their owners:
    binding; merging this repository change does not change npm settings.
 
 2. **`npm-publish-stable` GitHub environment** (repository admin, Settings →
-   Environments): required reviewers (a human approves each publication run),
-   self-review prevention, and a deployment branch allow-list of exactly
+   Environments): required reviewers (a human approves each publication run)
+   and a deployment branch allow-list of exactly
    `main` and `develop` — no tags, no wildcards.
 
    As observed on 2026-11-30, required reviewers and the branch allow-list
-   exist, but self-review prevention is disabled. Ask the repository owner to
-   enable and verify it before publication; do not infer it from the workflow.
+   exist, but self-review prevention is disabled. Release coordination has
+   confirmed this setting is not a publication blocker; its difference from
+   the existing specification is tracked in
+   [VC #773](https://github.com/midnightntwrk/midnight-verifiable-credentials/issues/773).
 
 Do not dispatch until both prerequisites are verified. Missing publisher
 configuration causes npm to reject publication; the scope gate or other
