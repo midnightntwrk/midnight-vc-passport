@@ -62,7 +62,7 @@ import { parse as parseYaml } from "yaml";
 
 const SCRIPTS = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPTS, "../..");
-const FAMILY = "@midnight-ntwrk/midnight-vc-passport";
+const FAMILY = "@midnightntwrk/midnight-vc-passport";
 const FAMILY_PATH = "packages/midnight-vc-passport";
 const NPMJS = "https://registry.npmjs.org/";
 
@@ -74,6 +74,27 @@ const bash = (script, args, options = {}) =>
 
 /** Extracts a JSON stdout document from a spawned node script. */
 const jsonStdout = (result) => JSON.parse(result.stdout);
+
+test("release scope gate requires the new Passport name and an exact new-scope VC pin", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "passport-scope-gate-"));
+  try {
+    const manifest = path.join(dir, "package.json");
+    const check = (name, dependencies) => {
+      writeFileSync(manifest, JSON.stringify({ name, dependencies }));
+      return node([path.join(SCRIPTS, "check-release-scope.mjs"), manifest]).status;
+    };
+    const newCore = "@midnightntwrk/credential-compact";
+    const oldCore = "@midnight-ntwrk/credential-compact";
+    assert.equal(check(FAMILY, { [newCore]: "1.0.0-rc3" }), 0);
+    assert.equal(check(FAMILY, { [newCore]: "1.0.0" }), 0);
+    assert.notEqual(check(FAMILY, { [oldCore]: "1.0.0-rc1" }), 0);
+    assert.notEqual(check(FAMILY, { [newCore]: "^1.0.0" }), 0);
+    assert.notEqual(check(FAMILY, { [newCore]: "1.0.0", [oldCore]: "1.0.0" }), 0);
+    assert.notEqual(check("@midnight-ntwrk/midnight-vc-passport", { [newCore]: "1.0.0" }), 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -868,7 +889,7 @@ test("release package contract: emits a deterministic machine-readable report on
     assert.equal(report.version, "0.1.0");
     assert.deepEqual(report.tarballs, [
       {
-        tarball: "midnight-ntwrk-midnight-vc-passport-0.1.0.tgz",
+        tarball: "midnightntwrk-midnight-vc-passport-0.1.0.tgz",
         passed: true,
         violations: [],
       },
@@ -1360,7 +1381,7 @@ test("test-release-package-consumers: the release-url mode is gone", () => {
 });
 
 test("test-release-package-consumers: registry mode installs the exact tarball URL with a run-private store and cache", async () => {
-  const TARBALL_URL = "https://registry.npmjs.org/@midnight-ntwrk/midnight-vc-passport/-/midnight-vc-passport-0.1.0-rc5.tgz";
+  const TARBALL_URL = "https://registry.npmjs.org/@midnightntwrk/midnight-vc-passport/-/midnight-vc-passport-0.1.0-rc5.tgz";
   // A stale, pre-seeded package-manager cache in the ambient locations must
   // never be the one the install reads.
   const ambient = mkdtempSync(path.join(tmpdir(), "consumer-stale-cache-"));
@@ -1691,7 +1712,22 @@ test("publish workflow guard: mutated workflows fail (push trigger, widened or n
   delete environmentless.jobs.publish.environment;
   assert.ok(
     assertPublishWorkflow(environmentless, "publish.yml").some((violation) =>
-      violation.includes("environment: npm-release"),
+      violation.includes("environment: npm-publish-stable"),
+    ),
+  );
+
+  const legacyJob = structuredClone(base);
+  legacyJob.jobs.legacy = { ...legacyJob.jobs.publish };
+  assert.ok(
+    assertPublishWorkflow(legacyJob, "publish.yml").some((violation) =>
+      violation.includes("exactly one job"),
+    ),
+  );
+  const skippedScopeGate = structuredClone(base);
+  skippedScopeGate.jobs.publish.steps.find((step) => step.run === "node tooling/scripts/check-release-scope.mjs").if = "${{ false }}";
+  assert.ok(
+    assertPublishWorkflow(skippedScopeGate, "publish.yml").some((violation) =>
+      violation.includes("new-scope release gate"),
     ),
   );
 

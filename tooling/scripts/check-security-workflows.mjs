@@ -99,7 +99,7 @@ const PUBLISH_REGISTRY = "https://registry.npmjs.org/";
  * Dedicated assertions for the publication workflow (npm-publication spec):
  * dispatch-only trigger, channel/branch gate present, npm CLI
  * trusted-publishing floor checked, registry locked to the public npmjs
- * registry, the protected npm-release environment, zero npm-token
+ * registry, the protected npm-publish-stable environment, zero npm-token
  * references, exactly contents: read + id-token: write, and mandatory
  * publication — no continue-on-error, no registry step conditioned on the
  * publish outcome, no `tag` input, and no GitHub-Release creation, upload,
@@ -190,7 +190,7 @@ export const assertPublishWorkflow = (workflow, relativePath) => {
   }
 
   // Trusted publishing: the publishing job must run inside the protected
-  // npm-release environment (the npmjs Trusted Publisher mapping names it,
+  // npm-publish-stable environment (the npmjs Trusted Publisher mapping names it,
   // and it carries the human gate) with exactly the least-privilege grant
   // contents: read + id-token: write (id-token is both the OIDC publish
   // identity and the provenance signer).
@@ -201,13 +201,13 @@ export const assertPublishWorkflow = (workflow, relativePath) => {
         step.run.includes("publish-npm-packages.sh"),
     ),
   );
-  if (publishJobs.length === 0) {
-    violations.push("must run publish-npm-packages.sh in a job");
+  if (publishJobs.length !== 1 || Object.keys(workflow.jobs ?? {}).length !== 1) {
+    violations.push("must have exactly one job running publish-npm-packages.sh");
   }
   for (const job of publishJobs) {
-    if (job.environment !== "npm-release") {
+    if (job.environment !== "npm-publish-stable") {
       violations.push(
-        `the npm publish job must declare environment: npm-release (got '${job.environment}')`,
+        `the npm publish job must declare environment: npm-publish-stable (got '${job.environment}')`,
       );
     }
     // Mandatory publication: nothing is best-effort, and no step after the
@@ -217,6 +217,11 @@ export const assertPublishWorkflow = (workflow, relativePath) => {
     const publishIndex = steps.findIndex(
       (step) => typeof step.run === "string" && step.run.includes("publish-npm-packages.sh"),
     );
+    if (!steps.slice(0, publishIndex).some((step) =>
+      step.run === "node tooling/scripts/check-release-scope.mjs" && step.if === undefined && step["continue-on-error"] === undefined,
+    )) {
+      violations.push("publish job must run the new-scope release gate before publishing");
+    }
     if (steps[publishIndex].id !== "publish") {
       violations.push("the npm publish step must carry id: publish (the summary classifies from it)");
     }
@@ -440,7 +445,7 @@ const main = () => {
   }
 
   console.log(
-    "Security workflow contract is valid: branch coverage, dedicated Scorecard publication, public dependency review, Dependabot, immutable action refs, checkout credential hygiene, and the publication workflow contract (dispatch-only trigger, channel gate, npm CLI trusted-publishing floor, locked npmjs registry, protected npm-release environment, zero token references, mandatory publication with no best-effort or outcome-guarded steps, no GitHub-Release path, permissions: contents read + id-token write).",
+    "Security workflow contract is valid: branch coverage, dedicated Scorecard publication, public dependency review, Dependabot, immutable action refs, checkout credential hygiene, and the publication workflow contract (dispatch-only trigger, channel gate, npm CLI trusted-publishing floor, locked npmjs registry, protected npm-publish-stable environment, zero token references, mandatory publication with no best-effort or outcome-guarded steps, no GitHub-Release path, permissions: contents read + id-token write).",
   );
 };
 

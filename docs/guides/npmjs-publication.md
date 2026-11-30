@@ -1,5 +1,9 @@
 # npmjs publication runbook
 
+> **Scope cutover in progress:** Follow the [scope-cutover checklist](scope-cutover-checklist.md)
+> before dispatch. The historical legacy-scope examples below have not yet been
+> updated. Do not publish the old-scope package as part of the new release train.
+
 This is the operator runbook for publishing
 `@midnight-ntwrk/midnight-vc-passport` to the public
 npm registry. It is adapted from the sibling
@@ -267,35 +271,32 @@ a version it can never be replaced — so **inspect the registry before
 re-dispatching**:
 
 ```sh
-npm view @midnight-ntwrk/midnight-vc-passport@<version> --json
+npm view @midnightntwrk/midnight-vc-passport@<version> --json
 ```
 
-A re-dispatch never republishes an existing version. The legacy-scope job
-starts from a fresh preflight, but the temporary `@midnightntwrk` job fails
-closed if its version already exists: it cannot compare the repacked payload
-with the registry. Compare that tarball, tag and provenance with the release
-evidence; involve `@midnightntwrk/mn-sre` if uncertain. Use the next unused
-version if a new publication is required.
+A re-dispatch never republishes an existing version. The direct new-scope
+publisher requires the existing version's payload and requested tag to match
+the packed release before treating it as a no-op. Investigate any mismatch and
+involve `@midnightntwrk/mn-sre` if the release evidence is uncertain.
 
 - **Rejected:** if the registry has no such version, fix the cause (for a
   403/404 at the publish step, re-check the four Trusted Publisher mapping
   fields) and re-dispatch with the same inputs. If the version does exist
   (e.g. after a cancelled publish step), treat it as Accepted.
-- **Legacy scope accepted, propagation timed out:** wait a few minutes, confirm with
+- **Accepted, propagation timed out:** wait a few minutes, confirm with
   `npm view` that the version and its dist-tag are served, then re-dispatch
   with the **same inputs**. Re-dispatching a Visible version is a no-op that
   completes verification (convergence, dist-tags, registry consumer test).
   Any budget change must cite recorded timings.
-- **Legacy scope visible, verification failed:** read the failing step. A registry
+- **Visible, verification failed:** read the failing step. A registry
   consumer failure that clears with time can be re-dispatched with the same
   inputs (a no-op that re-runs verification); a genuine consumer or dist-tag
   problem is an incident — see below.
 - **Drifted dist-tag:** the pipeline **cannot repair dist-tags** (trusted
   publishing authorizes publication only) — a drift fails the run. Escalate
   to an npm organization owner (`@midnightntwrk/mn-sre`) to repair manually:
-  `npm dist-tag add @midnight-ntwrk/midnight-vc-passport@<version> <tag>`,
-  then verify the repair independently. The new-scope job will still reject
-  an existing version on redispatch. Never repair a tag onto a version the
+  `npm dist-tag add @midnightntwrk/midnight-vc-passport@<version> <tag>`,
+  then verify the repair independently. Never repair a tag onto a version the
   pipeline did not publish and verify.
 - **Payload mismatch:** the registry holds a different payload under the
   version than the run packed. Do not retry; treat it as an incident.

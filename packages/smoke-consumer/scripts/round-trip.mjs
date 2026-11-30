@@ -30,13 +30,13 @@ import { createRequire } from 'node:module';
 import { sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import * as root from '@midnight-ntwrk/midnight-vc-passport';
-import * as codecs from '@midnight-ntwrk/midnight-vc-passport/codecs';
-import * as contract from '@midnight-ntwrk/midnight-vc-passport/contract';
-import * as testing from '@midnight-ntwrk/midnight-vc-passport/testing';
-import * as managed from '@midnight-ntwrk/midnight-vc-passport/managed/digital-passport-credential/contract/index.js';
+import * as root from '@midnightntwrk/midnight-vc-passport';
+import * as codecs from '@midnightntwrk/midnight-vc-passport/codecs';
+import * as contract from '@midnightntwrk/midnight-vc-passport/contract';
+import * as testing from '@midnightntwrk/midnight-vc-passport/testing';
+import * as managed from '@midnightntwrk/midnight-vc-passport/managed/digital-passport-credential/contract/index.js';
 
-const FAMILY = '@midnight-ntwrk/midnight-vc-passport';
+const FAMILY = '@midnightntwrk/midnight-vc-passport';
 const CORE = '@midnight-ntwrk/credential-compact';
 const RUNTIME = '@midnight-ntwrk/compact-runtime';
 const resolveHere = createRequire(import.meta.url);

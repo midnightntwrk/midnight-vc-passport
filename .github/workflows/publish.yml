@@ -21,11 +21,11 @@ name: Publish
 # docs/guides/npmjs-publication.md.
 #
 # Authentication is npm Trusted Publishing: the publish job runs inside the
-# protected `npm-release` GitHub environment with `id-token: write`; npm
+# protected `npm-publish-stable` GitHub environment with `id-token: write`; npm
 # (>= 11.5.1) exchanges the GitHub Actions OIDC token for a short-lived
 # publish token when the npmjs-side Trusted Publisher mapping matches
 # (organization midnightntwrk, repository midnight-vc-passport,
-# workflow filename publish.yml, environment npm-release).
+# workflow filename publish.yml, environment npm-publish-stable).
 # No npm token secret exists — see docs/guides/npmjs-publication.md for the
 # trusted-publisher prerequisites. The workflow filename must stay
 # `publish.yml`: it is part of the npmjs Trusted Publisher mapping.
@@ -72,7 +72,7 @@ jobs:
     name: Gate, pack, publish to npmjs, and verify
     runs-on: ubuntu-24.04
     # Human gate + branch allow-list for the trusted-publishing identity.
-    environment: npm-release
+    environment: npm-publish-stable
     timeout-minutes: 60
     outputs:
       npm_tag: ${{ steps.version.outputs.npm-tag }}
@@ -85,6 +85,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Require a new-scope VC dependency before publication
+        run: node tooling/scripts/check-release-scope.mjs
 
       - name: Resolve publication context (dispatch-only, channel/branch gate)
         id: context
@@ -204,7 +207,7 @@ jobs:
           DIST_TAGS_OUTCOME: ${{ steps.dist-tags.outcome }}
           REGISTRY_TEST_OUTCOME: ${{ steps.registry-test.outcome }}
         run: |
-          PACKAGE="@midnight-ntwrk/midnight-vc-passport"
+          PACKAGE="@midnightntwrk/midnight-vc-passport"
           if [ "$PUBLISH_OUTCOME" != "success" ]; then
             OUTCOME="Rejected"
             case "$PUBLISH_OUTCOME" in
@@ -231,7 +234,7 @@ jobs:
             echo "- version: \`${RELEASE_VERSION:-<unresolved>}\`"
             echo "- dist-tag: \`${RELEASE_NPM_TAG:-<unresolved>}\`"
             echo "- registry: \`${NPM_REGISTRY}\`"
-            echo "- authentication: npm trusted publishing (OIDC via the \`npm-release\` environment)"
+            echo "- authentication: npm trusted publishing (OIDC via the \`npm-publish-stable\` environment)"
             if [ "$OUTCOME" != "Verified" ]; then
               echo ""
               echo "### Before retrying"
@@ -242,43 +245,3 @@ jobs:
               echo "- See docs/guides/npmjs-publication.md, \"Retry and rollback\"."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-
-  # Publishes the same tested tarballs as @midnightntwrk/<name> while packages
-  # move scope. It runs in its own npm-publish-stable environment, so the
-  # npm-release flow above is unchanged and nothing depends on this job. Delete
-  # it once @midnight-ntwrk is retired.
-  publish-midnightntwrk:
-    name: Publish as @midnightntwrk
-    needs: publish
-    runs-on: ubuntu-24.04
-    environment: npm-publish-stable
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: Checkout publish script
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            .nvmrc
-            tooling/scripts/publish-midnightntwrk-scope.sh
-          sparse-checkout-cone-mode: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-
-      - name: Download the release evidence artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release-evidence-${{ needs.publish.outputs.version }}
-          path: release-evidence
-
-      - name: Publish the tested tarballs as @midnightntwrk
-        env:
-          RELEASE_NPM_TAG: ${{ needs.publish.outputs.npm_tag }}
-        run: bash tooling/scripts/publish-midnightntwrk-scope.sh release-evidence/npm "$RELEASE_NPM_TAG"

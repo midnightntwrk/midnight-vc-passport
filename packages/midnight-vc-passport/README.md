@@ -1,4 +1,4 @@
-# @midnight-ntwrk/midnight-vc-passport
+# @midnightntwrk/midnight-vc-passport
 
 > Maturity: `reference`
 > Package class: `dist`
@@ -37,7 +37,7 @@ Surface classification:
 - generated/runtime TypeScript exports are off-chain mirrors only
 - `./testing` is an `Off-chain only` fixture surface for integration tests
 - example:
-  `import { createDigitalPassportFixtureForParticipants } from "@midnight-ntwrk/midnight-vc-passport/testing";`
+  `import { createDigitalPassportFixtureForParticipants } from "@midnightntwrk/midnight-vc-passport/testing";`
 
 ## Purpose
 
@@ -271,8 +271,8 @@ pnpm build       # compact compile + tsc -b + stage dist
 pnpm test        # vitest run
 
 # or, scoped to this package
-pnpm --filter @midnight-ntwrk/midnight-vc-passport build
-pnpm --filter @midnight-ntwrk/midnight-vc-passport test
+pnpm --filter @midnightntwrk/midnight-vc-passport build
+pnpm --filter @midnightntwrk/midnight-vc-passport test
 ```
 
 The core compact contract is consumed through the published
@@ -288,7 +288,7 @@ The publishable tarball can be produced two ways, and both run the same
 copies):
 
 ```sh
-pnpm --filter @midnight-ntwrk/midnight-vc-passport pack
+pnpm --filter @midnightntwrk/midnight-vc-passport pack
 nix build .#npm-artifacts   # hermetic: offline deps, pinned toolchain, flake-supplied circuit params
 ```
 
@@ -305,14 +305,14 @@ Install the release-candidate line from npmjs (the first stable `0.1.0`
 follows from `main` once the rc line is verified):
 
 ```sh
-npm install @midnight-ntwrk/midnight-vc-passport@rc
+npm install @midnightntwrk/midnight-vc-passport@rc
 # or pin an exact version
-npm install @midnight-ntwrk/midnight-vc-passport@0.1.0-rc5
+npm install @midnightntwrk/midnight-vc-passport@0.1.0-rc7
 ```
 
 Release candidates are served under the `rc` dist-tag. Until the first stable
-release, `latest` resolves to `0.1.0-rc3` (npmjs assigns `latest` to a
-package's first-ever version), so install with `@rc` or an exact version to
+release, `latest` currently resolves to `0.1.0-rc7`, a prerelease, so install
+with `@rc` or an exact version to
 get the newest candidate. See the
 [publication runbook](../../docs/guides/npmjs-publication.md) for the release
 train (channels, branch rules, dist-tags, trusted publishing, and rollback).

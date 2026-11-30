@@ -13,17 +13,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { encodeDigitalPassportCredential } from '@midnight-ntwrk/midnight-vc-passport';
-import { encodeDigitalPassportProof } from '@midnight-ntwrk/midnight-vc-passport/codecs';
-import { Contract, type DigitalPassportCredential } from '@midnight-ntwrk/midnight-vc-passport/contract';
+import { encodeDigitalPassportCredential } from '@midnightntwrk/midnight-vc-passport';
+import { encodeDigitalPassportProof } from '@midnightntwrk/midnight-vc-passport/codecs';
+import { Contract, type DigitalPassportCredential } from '@midnightntwrk/midnight-vc-passport/contract';
 import {
   circuitSignatures,
   declaredInterfaces,
   expectedVk,
   type Circuits,
   type Proof,
-} from '@midnight-ntwrk/midnight-vc-passport/managed/digital-passport-credential/contract/index.js';
-import { createDigitalPassportProtocolFixture } from '@midnight-ntwrk/midnight-vc-passport/testing';
+} from '@midnightntwrk/midnight-vc-passport/managed/digital-passport-credential/contract/index.js';
+import { createDigitalPassportProtocolFixture } from '@midnightntwrk/midnight-vc-passport/testing';
 
 const { credential, credentialProof } = createDigitalPassportProtocolFixture();
 const typedCredential: DigitalPassportCredential = credential;
