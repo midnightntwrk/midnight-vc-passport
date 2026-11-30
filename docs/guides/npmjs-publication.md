@@ -78,10 +78,10 @@ can be created from repository code; both are attested by their owners:
    exist, but self-review prevention is disabled. Ask the repository owner to
    enable and verify it before publication; do not infer it from the workflow.
 
-Until both exist, a dispatched publication runs the full gate and then fails
-closed at the publish step (npm rejects the PUT) — the run fails as
-**Rejected** and nothing reaches the registry. Configure the prerequisites and
-re-dispatch.
+Do not dispatch until both prerequisites are verified. Missing publisher
+configuration causes npm to reject publication; the scope gate or other
+preflight checks may stop the run earlier. Diagnose the actual failure before
+any re-dispatch.
 
 ## GitHub-Release distribution window (ended)
 
