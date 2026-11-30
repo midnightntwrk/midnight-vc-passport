@@ -270,19 +270,23 @@ re-dispatching**:
 npm view @midnight-ntwrk/midnight-vc-passport@<version> --json
 ```
 
-A re-dispatch never republishes an existing version; it starts from a fresh
-preflight.
+A re-dispatch never republishes an existing version. The legacy-scope job
+starts from a fresh preflight, but the temporary `@midnightntwrk` job fails
+closed if its version already exists: it cannot compare the repacked payload
+with the registry. Compare that tarball, tag and provenance with the release
+evidence; involve `@midnightntwrk/mn-sre` if uncertain. Use the next unused
+version if a new publication is required.
 
 - **Rejected:** if the registry has no such version, fix the cause (for a
   403/404 at the publish step, re-check the four Trusted Publisher mapping
   fields) and re-dispatch with the same inputs. If the version does exist
   (e.g. after a cancelled publish step), treat it as Accepted.
-- **Accepted, propagation timed out:** wait a few minutes, confirm with
+- **Legacy scope accepted, propagation timed out:** wait a few minutes, confirm with
   `npm view` that the version and its dist-tag are served, then re-dispatch
   with the **same inputs**. Re-dispatching a Visible version is a no-op that
   completes verification (convergence, dist-tags, registry consumer test).
   Any budget change must cite recorded timings.
-- **Visible, verification failed:** read the failing step. A registry
+- **Legacy scope visible, verification failed:** read the failing step. A registry
   consumer failure that clears with time can be re-dispatched with the same
   inputs (a no-op that re-runs verification); a genuine consumer or dist-tag
   problem is an incident — see below.
@@ -290,8 +294,9 @@ preflight.
   publishing authorizes publication only) — a drift fails the run. Escalate
   to an npm organization owner (`@midnightntwrk/mn-sre`) to repair manually:
   `npm dist-tag add @midnight-ntwrk/midnight-vc-passport@<version> <tag>`,
-  then re-dispatch (which verifies the repair as a no-op). Never repair a tag
-  onto a version the pipeline did not publish and verify.
+  then verify the repair independently. The new-scope job will still reject
+  an existing version on redispatch. Never repair a tag onto a version the
+  pipeline did not publish and verify.
 - **Payload mismatch:** the registry holds a different payload under the
   version than the run packed. Do not retry; treat it as an incident.
 - **A bad version is live:** within 72 hours of publication, `npm unpublish`
