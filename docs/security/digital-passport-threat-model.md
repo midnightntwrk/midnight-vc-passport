@@ -10,7 +10,7 @@
 ## 1. System under discussion
 
 The npm package
-`@midnight-ntwrk/midnight-vc-passport`
+`@midnightntwrk/midnight-vc-passport`
 (`packages/midnight-vc-passport/`) implements the
 **digital-passport verifiable-credential family**: five committed identity
 claims, selective disclosure, an age-over-threshold zero-knowledge predicate,

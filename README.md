@@ -102,7 +102,7 @@ nix build github:midnightntwrk/midnight-vc-passport#npm-artifacts
 
 The output is a flat directory containing one `.tgz` per publishable
 (non-private) workspace package — currently
-`midnight-ntwrk-midnight-vc-passport-0.1.0.tgz` —
+`midnightntwrk-midnight-vc-passport-0.1.0.tgz` —
 packed by the same `prepack` pipeline the CI smoke lane exercises (compact
 compile, TypeScript build, artifact copies). Dependencies resolve offline from
 a lockfile-pinned fixed-output fetch; the Compact compiler comes from the
