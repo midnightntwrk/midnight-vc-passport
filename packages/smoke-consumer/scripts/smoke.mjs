@@ -31,7 +31,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '../../..'); // packages/smoke-consumer/scripts -> repo root
-const FAMILY = '@midnight-ntwrk/midnight-vc-passport';
+const FAMILY = '@midnightntwrk/midnight-vc-passport';
 const { packageManager } = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'));
 
 function run(cmd, args, options = {}) {

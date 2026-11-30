@@ -51,7 +51,7 @@ const repoRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "../..",
 );
-const FAMILY = "@midnight-ntwrk/midnight-vc-passport";
+const FAMILY = "@midnightntwrk/midnight-vc-passport";
 const { packageManager } = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8"));
 
 const SEMVER = /^\d+\.\d+\.\d+(-[\w.-]+)?$/u;

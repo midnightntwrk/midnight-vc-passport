@@ -1,5 +1,9 @@
 # npmjs publication runbook
 
+> **Scope cutover in progress:** Follow the [scope-cutover checklist](scope-cutover-checklist.md)
+> before dispatch. The historical legacy-scope examples below have not yet been
+> updated. Do not publish the old-scope package as part of the new release train.
+
 This is the operator runbook for publishing
 `@midnight-ntwrk/midnight-vc-passport` to the public
 npm registry. It is adapted from the sibling
