@@ -1,19 +1,19 @@
 # npmjs publication runbook
 
 > **Scope cutover in progress:** Follow the [scope-cutover checklist](scope-cutover-checklist.md)
-> before dispatch. The historical legacy-scope examples below have not yet been
-> updated. Do not publish the old-scope package as part of the new release train.
+> before dispatch. Do not publish the old-scope package as part of the new
+> release train. Historical records below describe earlier releases.
 
 This is the operator runbook for publishing
-`@midnight-ntwrk/midnight-vc-passport` to the public
+`@midnightntwrk/midnight-vc-passport` to the public
 npm registry. It is adapted from the sibling
 [`midnight-verifiable-credentials`](https://github.com/midnightntwrk/midnight-verifiable-credentials)
 publication runbook, reduced to this repository's single publishable package.
 
 Publication is **manual-dispatch only**: the
 [`publish.yml`](../../.github/workflows/publish.yml) workflow is the single
-door to the registry, and the first thing it does — before any build, pack, or
-publish step — is validate the channel/branch gate
+door to the registry, and before any build, pack, or publish step it validates
+the new-scope dependency gate and the channel/branch gate
 (`tooling/scripts/release-resolve-context.sh`):
 
 | Channel   | Allowed branches      | Version scheme                          | npm dist-tag |
@@ -31,7 +31,7 @@ release commit afterwards (see
 
 > **Authentication is npm Trusted Publishing (OIDC).** There is **no npm
 > token** — no `MIDNIGHTCI_NPMJS_TOKEN`, no `NODE_AUTH_TOKEN`, nothing to
-> leak or rotate. The publish job runs inside the protected `npm-release`
+> leak or rotate. The publish job runs inside the protected `npm-publish-stable`
 > GitHub environment with `id-token: write`; npm (≥ 11.5.1) exchanges the
 > GitHub Actions OIDC token for a short-lived publish credential when the
 > npmjs-side Trusted Publisher mapping matches. This mirrors the sibling
@@ -51,7 +51,7 @@ can be created from repository code; both are attested by their owners:
 
 1. **npmjs Trusted Publisher mapping** (npm organization owner, on
    <https://www.npmjs.com>): for the package
-   `@midnight-ntwrk/midnight-vc-passport`, create a
+   `@midnightntwrk/midnight-vc-passport`, verify its
    Trusted Publisher with exactly:
 
    | Field               | Value                                                       |
@@ -59,7 +59,7 @@ can be created from repository code; both are attested by their owners:
    | Organization        | `midnightntwrk`                                             |
    | Repository          | `midnight-vc-passport`                                     |
    | Workflow filename   | `publish.yml` (never rename the workflow file)              |
-   | GitHub environment  | `npm-release`                                               |
+   | GitHub environment  | `npm-publish-stable`                                        |
 
    The mapping binds the package to exactly this repository + workflow +
    environment; a publish from anywhere else is rejected by npm.
@@ -69,15 +69,21 @@ can be created from repository code; both are attested by their owners:
    with `midnight-vc-passport`. GitHub URL redirects do not update the npm
    binding; merging this repository change does not change npm settings.
 
-2. **`npm-release` GitHub environment** (repository admin, Settings →
-   Environments): required reviewers (a human approves each publication run),
-   self-review prevention, and a deployment branch allow-list of exactly
+2. **`npm-publish-stable` GitHub environment** (repository admin, Settings →
+   Environments): required reviewers (a human approves each publication run)
+   and a deployment branch allow-list of exactly
    `main` and `develop` — no tags, no wildcards.
 
-Until both exist, a dispatched publication runs the full gate and then fails
-closed at the publish step (npm rejects the PUT) — the run fails as
-**Rejected** and nothing reaches the registry. Configure the prerequisites and
-re-dispatch.
+   As observed on 2026-11-30, required reviewers and the branch allow-list
+   exist, but self-review prevention is disabled. Release coordination has
+   confirmed this setting is not a publication blocker; its difference from
+   the existing specification is tracked in
+   [VC #773](https://github.com/midnightntwrk/midnight-verifiable-credentials/issues/773).
+
+Do not dispatch until both prerequisites are verified. Missing publisher
+configuration causes npm to reject publication; the scope gate or other
+preflight checks may stop the run earlier. Diagnose the actual failure before
+any re-dispatch.
 
 ## GitHub-Release distribution window (ended)
 
@@ -117,7 +123,7 @@ teams above: changes to the publication path require their review.
   run if `NODE_AUTH_TOKEN`/`NPM_TOKEN` is present in the environment, and the
   CI self-check (`check:security-workflows`) fails the lane if the publication
   workflow references any secret. Authentication is the GitHub OIDC exchange
-  under `id-token: write` in the `npm-release` environment — the same
+  under `id-token: write` in the `npm-publish-stable` environment — the same
   permission signs the npm provenance attestation.
 - **Access and dist-tag ride on the publish invocation** (`--access public
   --tag <channel> --provenance --ignore-scripts`): the trusted-publishing
@@ -132,9 +138,11 @@ teams above: changes to the publication path require their review.
 Before dispatching any publication, verify:
 
 1. **Trusted-publisher prerequisites attested:** the npmjs mapping and the
-   `npm-release` environment exist with exactly the settings above (the
-   environment's approval prompt appearing on dispatch is good evidence the
-   environment half is in place).
+   `npm-publish-stable` environment exist with exactly the settings above (the
+   approval prompt alone does not prove all environment protections).
+   The workflow also requires an exact new-scope VC dependency; independently
+   verify its registry payload, tag and provenance against VC build evidence
+   before changing the pin. Until then the scope gate prevents publication.
 2. **CI green** on the branch you will dispatch from (`develop` for `rc` /
    `snapshot`, `main` for `release`) — the publish run re-runs the full gate
    itself, but a red CI lane means the dispatch will waste a run and fail.
@@ -160,7 +168,7 @@ Before dispatching any publication, verify:
 
    There is no tag input: the run creates no git ref. The tag is pushed
    after the run is Verified (step 6).
-3. Approve the run when the `npm-release` environment's reviewer prompt
+3. Approve the run when the `npm-publish-stable` environment's reviewer prompt
    arrives.
 4. Watch the run. Expected sequence: context resolution → tool setup → npm
    CLI trusted-publishing check → full gate (`pnpm run all`) → smoke
@@ -213,8 +221,8 @@ What each stage checks:
 A Verified run already proved all of this. To spot-check by hand:
 
 ```sh
-npm view @midnight-ntwrk/midnight-vc-passport dist-tags
-npm view @midnight-ntwrk/midnight-vc-passport@<version> dist.integrity dist.attestations
+npm view @midnightntwrk/midnight-vc-passport dist-tags
+npm view @midnightntwrk/midnight-vc-passport@<version> dist.integrity dist.attestations
 ```
 
 Confirm the version is public, the dist-tag matches the channel, the
@@ -226,13 +234,10 @@ packument lagged its version metadata by about two minutes.
 
 ### The `latest` dist-tag before the first stable release
 
-npmjs assigns `latest` to a package's **first-ever version**, whatever
-dist-tag it was published under. This package's first npmjs version was
-`0.1.0-rc3`, so **`latest` resolves to `0.1.0-rc3`** and stays there through
-every later `rc` and `snapshot` publication (the dist-tag check requires it
-to stay unchanged) until the first `release` dispatch of `0.1.0` moves it.
-Do not "repair" it before then: it is the expected state, and moving it
-requires registry authority the pipeline does not have.
+As observed on 2026-11-30, `latest` resolves to `0.1.0-rc7`, a prerelease,
+not a stable version. Check the live tag before dispatch. The dist-tag check
+requires `latest` to remain unchanged for `rc` and `snapshot` publications;
+moving it requires registry authority the pipeline does not have.
 
 ### Tag the release commit
 
@@ -244,8 +249,8 @@ Take the commit from the version's npm provenance attestation, not from the
 branch head, which may have moved since the dispatch:
 
 ```sh
-VERSION=0.1.0-rc5
-COMMIT="$(curl -s "https://registry.npmjs.org/-/npm/v1/attestations/@midnight-ntwrk%2fmidnight-vc-passport@${VERSION}" \
+VERSION=0.1.0-rc7
+COMMIT="$(curl -s "https://registry.npmjs.org/-/npm/v1/attestations/@midnightntwrk%2fmidnight-vc-passport@${VERSION}" \
   | jq -r '.attestations[] | select(.predicateType | test("slsa")) | .bundle.dsseEnvelope.payload' \
   | base64 -d | jq -r '.predicate.buildDefinition.resolvedDependencies[0].digest.gitCommit')"
 git fetch origin && git cat-file -e "${COMMIT}^{commit}"   # the commit must exist
@@ -332,8 +337,9 @@ no GitHub Release was created.
 1. **Suspected publishing-identity compromise:** there is no token to revoke —
    the identity *is* the trusted-publisher binding. Freeze publications by
    having the npm organization owner remove the Trusted Publisher mapping
-   (and/or a repository admin delete the `npm-release` environment's
-   deployment protection) and page `@midnightntwrk/mn-sre`.
+   and/or having a repository admin disable the publication workflow. Do not
+   remove environment protection rules, which could weaken the gate. Page
+   `@midnightntwrk/mn-sre`.
 2. **Audit:** list recent versions and publish times
    (`npm view <name> time --json`), cross-check against the GitHub Actions
    publication runs (each has an evidence artifact), and confirm provenance

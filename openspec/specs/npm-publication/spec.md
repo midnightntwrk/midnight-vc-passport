@@ -1,6 +1,6 @@
 ## Purpose
 
-Defines the npmjs release train for the digital-passport package: how versions are cut, what gates a publication must pass, how the registry receives tested artifacts with provenance evidence, and how dist-tags are kept safe — authenticated end-to-end by npm Trusted Publishing (GitHub Actions OIDC under the protected `npm-release` environment; no npm token exists). Adapted from the `midnight-verifiable-credentials` publication model to this single-package repository.
+Defines the npmjs release train for the digital-passport package: how versions are cut, what gates a publication must pass, how the registry receives tested artifacts with provenance evidence, and how dist-tags are kept safe — authenticated end-to-end by npm Trusted Publishing (GitHub Actions OIDC under the protected `npm-publish-stable` environment; no npm token exists). Adapted from the `midnight-verifiable-credentials` publication model to this single-package repository.
 
 ## Requirements
 
@@ -72,7 +72,7 @@ The publication workflow SHALL generate an SPDX SBOM for each packed tarball and
 
 ### Requirement: Publication runbook
 
-The repository SHALL carry a publication runbook document covering ownership (technical, release authority, security escalation), trusted-publisher prerequisites (the npmjs Trusted Publisher mapping and the `npm-release` environment configuration — both owner actions outside the repository), pre-dispatch gates, the dispatch procedure, post-publication verification, retry and rollback, and incident response including the registry-authority escalation path for dist-tag drift. The retry guidance SHALL state that versions are immutable, that the operator inspects the registry before re-dispatching after a failed run, and that re-dispatching a Visible version is a no-op that completes verification. The runbook SHALL record the package's known `latest` state while no stable version exists — `latest` resolving to the first-published prerelease until the first `release` publication moves it — and SHALL record the end of the GitHub-Release distribution window, stating that previously created Releases remain but receive no new versions. The runbook SHALL NOT instruct any operator to provision or supply an npm token.
+The repository SHALL carry a publication runbook document covering ownership (technical, release authority, security escalation), trusted-publisher prerequisites (the npmjs Trusted Publisher mapping and the `npm-publish-stable` environment configuration — both owner actions outside the repository), pre-dispatch gates, the dispatch procedure, post-publication verification, retry and rollback, and incident response including the registry-authority escalation path for dist-tag drift. The retry guidance SHALL state that versions are immutable, that the operator inspects the registry before re-dispatching after a failed run, and that re-dispatching a Visible version is a no-op only if the payload and requested tag match and verification completes. The runbook SHALL record the observed `latest` state and direct operators to verify it before dispatch, and SHALL record the end of the GitHub-Release distribution window, stating that previously created Releases remain but receive no new versions. The runbook SHALL NOT instruct any operator to provision or supply an npm token.
 
 #### Scenario: Runbook covers the operator path
 
@@ -91,7 +91,7 @@ The repository SHALL carry a publication runbook document covering ownership (te
 
 ### Requirement: Mandatory trusted-publisher prerequisite
 
-The publication workflow SHALL fail closed at the publish step — publishing nothing — unless npm Trusted Publishing is available to it: the npmjs Trusted Publisher mapping for `@midnight-ntwrk/midnight-vc-passport` (organization `midnightntwrk`, repository `midnight-vc-passport`, workflow filename `publish.yml`, GitHub environment `npm-release`) created by npm organization owners, and the protected `npm-release` GitHub environment configured by repository owners. No npm token secret SHALL be provisioned, referenced, or required. The publication runbook SHALL name both owner actions as prerequisites, and the repository's tooling SHALL NOT attempt registry administration (access grants or dist-tag repair) that the trusted-publishing identity cannot perform. A failed or rejected publish attempt SHALL fail the run; no publication outcome SHALL be tolerated as best-effort.
+The publication workflow SHALL fail closed at the publish step — publishing nothing — unless npm Trusted Publishing is available to it: the npmjs Trusted Publisher mapping for `@midnightntwrk/midnight-vc-passport` (organization `midnightntwrk`, repository `midnight-vc-passport`, workflow filename `publish.yml`, GitHub environment `npm-publish-stable`) created by npm organization owners, and the protected `npm-publish-stable` GitHub environment configured by repository owners. No npm token secret SHALL be provisioned, referenced, or required. The publication runbook SHALL name both owner actions as prerequisites, and the repository's tooling SHALL NOT attempt registry administration (access grants or dist-tag repair) that the trusted-publishing identity cannot perform. A failed or rejected publish attempt SHALL fail the run; no publication outcome SHALL be tolerated as best-effort.
 
 #### Scenario: Missing trusted-publisher mapping fails closed
 
@@ -101,11 +101,11 @@ The publication workflow SHALL fail closed at the publish step — publishing no
 #### Scenario: Protected environment gates the publish job
 
 - **WHEN** the publish job starts
-- **THEN** it runs only inside the protected `npm-release` environment, whose configuration requires reviewers, prevents self-review, and allows only the `main` and `develop` branches
+- **THEN** it runs only inside the protected `npm-publish-stable` environment, whose configuration requires reviewers, prevents self-review, and allows only the `main` and `develop` branches
 
 ### Requirement: npmjs-only publication with trusted publishing
 
-The publication workflow SHALL publish the tested tarballs to `https://registry.npmjs.org/` only, with public access, the channel's npm dist-tag, and npm provenance enabled. npmjs SHALL be the only distribution channel: the workflow SHALL NOT attach release tarballs to a GitHub Release or publish them to any other location. Authentication SHALL be npm Trusted Publishing: the publish job SHALL run with `id-token: write` in the protected `npm-release` GitHub environment and SHALL NOT reference any npm token secret in environment variables, workflow inputs, command arguments, repository files, or logs. Public access and the channel's dist-tag SHALL be applied as arguments of the publish invocation itself, because the trusted-publishing identity cannot perform post-publish `npm access` or `npm dist-tag` mutations, and the workflow SHALL NOT attempt them. The workflow SHALL verify, before publishing, that the available npm CLI supports trusted publishing (npm ≥ 11.5.1). The publish command SHALL be invoked at most once per package per run and SHALL NOT be retried; a successful publish invocation establishes only that the version is Accepted, and it SHALL NOT be reported as Published until post-publication verification establishes that it is Verified.
+The publication workflow SHALL publish the tested tarballs to `https://registry.npmjs.org/` only, with public access, the channel's npm dist-tag, and npm provenance enabled. npmjs SHALL be the only distribution channel: the workflow SHALL NOT attach release tarballs to a GitHub Release or publish them to any other location. Authentication SHALL be npm Trusted Publishing: the publish job SHALL run with `id-token: write` in the protected `npm-publish-stable` GitHub environment and SHALL NOT reference any npm token secret in environment variables, workflow inputs, command arguments, repository files, or logs. Public access and the channel's dist-tag SHALL be applied as arguments of the publish invocation itself, because the trusted-publishing identity cannot perform post-publish `npm access` or `npm dist-tag` mutations, and the workflow SHALL NOT attempt them. The workflow SHALL verify, before publishing, that the available npm CLI supports trusted publishing (npm ≥ 11.5.1). The publish command SHALL be invoked at most once per package per run and SHALL NOT be retried; a successful publish invocation establishes only that the version is Accepted, and it SHALL NOT be reported as Published until post-publication verification establishes that it is Verified.
 
 #### Scenario: Publication is public with provenance
 
@@ -120,7 +120,7 @@ The publication workflow SHALL publish the tested tarballs to `https://registry.
 #### Scenario: No token anywhere
 
 - **WHEN** the publication workflow definition and its scripts are inspected
-- **THEN** no npm token secret is referenced, and the publish job carries `id-token: write` plus the `npm-release` environment
+- **THEN** no npm token secret is referenced, and the publish job carries `id-token: write` plus the `npm-publish-stable` environment
 
 #### Scenario: Tag and access ride on the publish command
 
@@ -241,4 +241,4 @@ The repository's consumer-facing documentation SHALL direct consumers to install
 #### Scenario: Consumers are pointed at npmjs
 
 - **WHEN** a downstream developer reads the repository README install section
-- **THEN** it shows installing `@midnight-ntwrk/midnight-vc-passport` from npmjs and no Release-URL install procedure
+- **THEN** it shows installing `@midnightntwrk/midnight-vc-passport` from npmjs and no Release-URL install procedure
