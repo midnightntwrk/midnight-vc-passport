@@ -183,17 +183,21 @@ version in the package and root changelogs.
 
 - **Retry after a failure before publish:** re-dispatch with the same inputs.
   Nothing was published; the run starts fresh.
-- **Retry after a success (tokenless no-op):** re-dispatching the same
-  channel, version, and index succeeds as an **idempotent no-op** — the
-  publish script verifies from the public registry that the immutable version
-  exists with the requested tag and publishes nothing. This is the safe answer
-  to "did it finish?".
+- **Retry after publication:** the legacy-scope job can treat an existing
+  version with the requested tag as a no-op. The temporary `@midnightntwrk`
+  job cannot compare the repacked payload with the registry and therefore
+  fails closed when that version already exists. Do not rely on redispatch as
+  proof of success. Compare the new-scope tarball, tag and provenance with the
+  original release evidence and involve `@midnightntwrk/mn-sre` if any part is
+  uncertain. If a new publication is required, use the next unused version.
 - **Drifted dist-tag:** the pipeline **cannot repair dist-tags** (trusted
   publishing authorizes publication only) — a drift fails the run. Escalate
   to an npm organization owner (`@midnightntwrk/mn-sre`) to repair manually:
   `npm dist-tag add @midnight-ntwrk/midnight-vc-passport@<version> <tag>`,
-  then re-dispatch (which verifies the repair as a no-op). Never repair a tag
-  onto a version the pipeline did not publish and verify.
+  then verify the tag independently. The new-scope job will still reject an
+  existing version on redispatch; do not treat that rejection as a failed
+  repair. Never repair a tag onto a version the pipeline did not publish and
+  verify.
 - **A bad version is live:** npm versions are immutable. Within 72 hours of
   publication, `npm unpublish` the exact version (org policy permitting);
   otherwise deprecate it (`npm deprecate <name>@<version> "message"`) and cut
