@@ -13,6 +13,9 @@ minimumReleaseAgeExclude:
   [
     # Renovate security update: pnpm@10.34.5
     pnpm@10.34.5,
+    # GHSA-ghv9-86vm-4v8m: remove this exact exception after 2026-12-05
+    # 18:48:48 UTC, when the patched release is seven days old.
+    'cross-spawn@7.1.0',
     # First-party package (published from midnightntwrk with npm provenance
     # attestations): exempt by name so a fresh credential-compact release can
     # be adopted without waiting out the window. The smoke consumer and the
@@ -30,6 +33,8 @@ trustPolicyExclude: []
 # manifest's registry-clean dependency policy is unaffected.
 overrides:
   nanoid: 3.3.18
+  # Windows command-injection fix for ESLint's transitive dependency.
+  'cross-spawn@^7.0.0': 7.1.0
   # Patched versions for high-severity transitive development-tool advisories.
   source-map-js: 1.2.2
   brace-expansion@1: 1.1.21
