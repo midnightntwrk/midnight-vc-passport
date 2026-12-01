@@ -30,10 +30,12 @@ not establish Passport compatibility or authorize a dependency substitution.
    independently. See the candidate archive procedure in the scope-cutover
    checklist once its reviewed update lands. An old-scope repack or rc2 tag
    is not evidence for the new VC candidate.
-2. Verify VC's release evidence identifies the tested DID RC3 packages and
-   artifacts. VC's staged rehearsal reports a Ledger 9 cohort using
+2. Verify VC's release evidence identifies the exact DID packages, artifacts
+   and source approved for the coordinated release. The RC3 evidence above
+   does not establish compatibility with a later DID candidate. VC's staged
+   RC3 rehearsal reported a Ledger 9 cohort using
    `@midnightntwrk/ledger-v9@1.0.2`; check the actual candidate manifests,
-   lockfile and relevant DID/VC artifact identities against that evidence.
+   lockfile and relevant DID/VC artifact identities against current evidence.
    Do not assume unrelated Compact, on-chain runtime or WASM packages share
    the same version.
 3. Only after verification, update Passport's exact VC pin and its Compact
