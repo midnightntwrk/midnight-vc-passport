@@ -12,9 +12,9 @@ identifies that commit and lists the ZK archive with SHA-256
 `71c95e61341291bf72ecef95a6ec028337620b4e12f1d62b74122c76031ece35`.
 The coordinating session also reports npm provenance, SLSA checks and OCI
 archive readback; those claims must be checked against its release evidence,
-not inferred from this file. The published-input standalone smoke was still
-running when this checklist was prepared; verify its final outcome before
-claiming it passed.
+not inferred from this file. The DID
+[published-input standalone smoke](https://github.com/midnightntwrk/midnight-did/actions/runs/46623034379)
+passed on the approved commit; it is not a Passport or VC compatibility test.
 
 Passport does not directly consume a DID package. As observed on 2026-12-01,
 the develop manifest pins `@midnight-ntwrk/credential-compact@1.0.0-rc1` and
