@@ -94,8 +94,8 @@ const parsePax = (data) => {
 /**
  * The regular-file entries of a gzipped tar archive, keyed by path:
  * `{ type, data, executable, linkname }`. Directory entries and pax/GNU
- * metadata records are folded away; any other entry type is kept (with its
- * type) so that a symlink or device node never compares equal to a file.
+ * metadata records are folded away. Links and special entries fail closed:
+ * their extraction semantics can depend on entry order or the host filesystem.
  */
 export const readTarballEntries = (bytes) => {
   const tar = gunzipSync(bytes);
@@ -143,6 +143,9 @@ export const readTarballEntries = (bytes) => {
     seenPaths.add(normalized);
     if (type === "5") {
       continue;
+    }
+    if (type !== "0" && type !== "\0") {
+      throw new Error(`unsupported tar entry type: ${type}`);
     }
     entries.set(normalized, {
       type: type === "\0" ? "0" : type,

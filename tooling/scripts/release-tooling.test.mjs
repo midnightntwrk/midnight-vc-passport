@@ -572,6 +572,15 @@ test("npm-package-identity: pax record lengths count UTF-8 bytes", () => {
   }
 });
 
+test("npm-package-identity: order-dependent link entries fail closed", () => {
+  for (const type of ["1", "2", "3"]) {
+    const tar = Buffer.alloc(1024);
+    tar.write("package/link");
+    tar[156] = type.charCodeAt(0);
+    assert.throws(() => readTarballEntries(gzipSync(tar)), /unsupported tar entry type/u);
+  }
+});
+
 test("npm-package-identity: duplicate normalized archive paths fail closed", async () => {
   const work = mkdtempSync(path.join(tmpdir(), "identity-duplicate-"));
   try {
