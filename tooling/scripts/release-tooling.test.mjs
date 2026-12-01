@@ -537,6 +537,60 @@ test("npm-package-identity: a byte-different, content-identical rebuild matches 
   }
 });
 
+test("npm-package-identity: duplicate normalized archive paths fail closed", async () => {
+  const work = mkdtempSync(path.join(tmpdir(), "identity-duplicate-"));
+  try {
+    const original = makeFixtureTarball(work);
+    const staging = path.join(work, "staging");
+    const raw = path.join(work, "duplicate.tar");
+    mkdirSync(staging);
+    execFileSync("tar", ["-xzf", original, "-C", staging]);
+    execFileSync("tar", ["-cf", raw, "-C", staging, "package"]);
+    execFileSync("tar", ["-rf", raw, "-C", staging, "./package/README.md"]);
+    const duplicate = gzipSync(readFileSync(raw));
+    const clean = readFileSync(original);
+    for (const [local, remote] of [[clean, duplicate], [duplicate, clean]]) {
+      await assert.rejects(
+        verifyPayloadIdentity({
+          tarball: local,
+          integrity: tarballIntegrity(remote),
+          tarballUrl: "https://registry.npmjs.org/fixture/-/fixture.tgz",
+          download: async () => remote,
+        }),
+        /duplicate normalized tar path: package\/README\.md/u,
+      );
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("npm-package-identity: distinct executable permission masks mismatch", async () => {
+  const work = mkdtempSync(path.join(tmpdir(), "identity-exec-mask-"));
+  try {
+    const localDir = path.join(work, "local");
+    const remoteDir = path.join(work, "remote");
+    mkdirSync(localDir);
+    mkdirSync(remoteDir);
+    const local = makeFixtureTarball(localDir, {
+      mutate: (pkg) => chmodSync(path.join(pkg, "scripts", "helper.mjs"), 0o700),
+    });
+    const remote = readFileSync(makeFixtureTarball(remoteDir, {
+      mutate: (pkg) => chmodSync(path.join(pkg, "scripts", "helper.mjs"), 0o711),
+    }));
+    const result = await verifyPayloadIdentity({
+      tarball: local,
+      integrity: tarballIntegrity(remote),
+      tarballUrl: "https://registry.npmjs.org/fixture/-/fixture.tgz",
+      download: async () => remote,
+    });
+    assert.equal(result.match, false);
+    assert.ok(result.differences.some((difference) => difference.includes("executable bit differs")));
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
 test("npm-package-identity: changed content, extra, missing, and mode-changed files mismatch", async () => {
   const work = mkdtempSync(path.join(tmpdir(), "identity-mismatch-"));
   try {

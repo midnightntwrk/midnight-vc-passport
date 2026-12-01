@@ -22,7 +22,7 @@
 // its recorded `dist.integrity` equals the packed tarball's `sha512-`
 // integrity, or — when a rebuild is byte-different — when the registry
 // tarball's package contents are identical entry by entry (paths, bytes, and
-// the executable bit; tar header mtime/ownership are ignored). Any other
+// the executable permission bits; tar header mtime/ownership are ignored). Any other
 // difference is a mismatch and fails closed.
 //
 // CLI:
@@ -91,6 +91,7 @@ const parsePax = (data) => {
 export const readTarballEntries = (bytes) => {
   const tar = gunzipSync(bytes);
   const entries = new Map();
+  const seenPaths = new Set();
   let offset = 0;
   let longName = null;
   let pax = {};
@@ -125,14 +126,18 @@ export const readTarballEntries = (bytes) => {
     const linkname = pax.linkpath ?? readString(header, 157, 100);
     longName = null;
     pax = {};
+    const normalized = path.posix.normalize(entryPath).replace(/^\.\//u, "").replace(/\/+$/u, "");
+    if (seenPaths.has(normalized)) {
+      throw new Error(`duplicate normalized tar path: ${normalized}`);
+    }
+    seenPaths.add(normalized);
     if (type === "5") {
       continue;
     }
-    const normalized = path.posix.normalize(entryPath).replace(/^\.\//u, "");
     entries.set(normalized, {
       type: type === "\0" ? "0" : type,
       data: Buffer.from(data),
-      executable: (readOctal(header, 100, 8) & 0o111) !== 0,
+      executable: readOctal(header, 100, 8) & 0o111,
       linkname,
     });
   }
