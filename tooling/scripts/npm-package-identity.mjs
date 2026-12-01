@@ -66,18 +66,27 @@ const readOctal = (block, offset, length) => {
 };
 
 const parsePax = (data) => {
-  const records = {};
-  let rest = data.toString("utf8");
-  while (rest.length > 0) {
-    const space = rest.indexOf(" ");
-    const length = Number(rest.slice(0, space));
-    if (space === -1 || !Number.isInteger(length) || length <= 0) {
+  const records = Object.create(null);
+  let offset = 0;
+  while (offset < data.length) {
+    const space = data.indexOf(0x20, offset);
+    const lengthText = data.subarray(offset, space).toString("ascii");
+    const length = Number(lengthText);
+    const end = offset + length;
+    if (space === -1 || !/^[1-9][0-9]*$/u.test(lengthText) ||
+        !Number.isSafeInteger(length) || end > data.length || end <= space + 2 || data[end - 1] !== 0x0a) {
       throw new Error("malformed pax extended header");
     }
-    const record = rest.slice(space + 1, length - 1);
+    const record = data.subarray(space + 1, end - 1).toString("utf8");
     const equals = record.indexOf("=");
-    records[record.slice(0, equals)] = record.slice(equals + 1);
-    rest = rest.slice(length);
+    if (equals <= 0) throw new Error("malformed pax extended header");
+    const key = record.slice(0, equals);
+    if (!["path", "linkpath", "mtime", "atime", "ctime", "uid", "gid", "uname", "gname"].includes(key)) {
+      throw new Error(`unsupported pax field: ${key}`);
+    }
+    if (Object.hasOwn(records, key)) throw new Error(`duplicate pax field: ${key}`);
+    records[key] = record.slice(equals + 1);
+    offset = end;
   }
   return records;
 };
@@ -114,11 +123,12 @@ export const readTarballEntries = (bytes) => {
       continue;
     }
     if (type === "x") {
+      if (Object.keys(pax).length > 0) throw new Error("unsupported consecutive pax headers");
       pax = parsePax(data);
       continue;
     }
     if (type === "g") {
-      continue;
+      throw new Error("unsupported global pax header");
     }
     const prefix = readString(header, 345, 155);
     const name = readString(header, 0, 100);

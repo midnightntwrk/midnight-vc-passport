@@ -29,7 +29,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { gzipSync } from "node:zlib";
+import { gzipSync, gunzipSync } from "node:zlib";
 import {
   chmodSync,
   cpSync,
@@ -54,7 +54,7 @@ import {
 import { contractViolations } from "./check-release-package-contract.mjs";
 import { catalogViolations, workspaceCatalog } from "./workspace-catalog.mjs";
 import { parseConsumerArgs, readTarballManifest, releaseAgePolicy, testRegistry } from "./test-release-package-consumers.mjs";
-import { downloadTarball, tarballIntegrity, verifyPayloadIdentity } from "./npm-package-identity.mjs";
+import { downloadTarball, readTarballEntries, tarballIntegrity, verifyPayloadIdentity } from "./npm-package-identity.mjs";
 import { parseWaitArgs, waitForVisible } from "./wait-for-npm-packages.mjs";
 import { packageVerificationCode } from "./generate-release-sbom.mjs";
 import { assertPublishWorkflow, externalActionPinningViolations } from "./check-security-workflows.mjs";
@@ -532,6 +532,41 @@ test("npm-package-identity: a byte-different, content-identical rebuild matches 
       download: async () => remote,
     });
     assert.deepEqual(result, { match: true, method: "content", differences: [] });
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("npm-package-identity: unsupported pax size and global headers fail closed", () => {
+  const work = mkdtempSync(path.join(tmpdir(), "identity-pax-"));
+  try {
+    const tar = gunzipSync(readFileSync(makeFixtureTarball(work)));
+    const paxHeader = Buffer.alloc(512);
+    paxHeader.write("00000000012", 124, "ascii");
+    const paxData = Buffer.alloc(512);
+    paxData.write("10 size=1\n");
+    paxHeader[156] = "x".charCodeAt(0);
+    assert.throws(() => readTarballEntries(gzipSync(Buffer.concat([paxHeader, paxData, tar]))), /unsupported pax field: size/u);
+    paxHeader[156] = "g".charCodeAt(0);
+    assert.throws(() => readTarballEntries(gzipSync(Buffer.concat([paxHeader, paxData, tar]))), /unsupported global pax header/u);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("npm-package-identity: pax record lengths count UTF-8 bytes", () => {
+  const work = mkdtempSync(path.join(tmpdir(), "identity-pax-utf8-"));
+  try {
+    const tar = Buffer.alloc(1024);
+    tar.write("placeholder");
+    tar[156] = "0".charCodeAt(0);
+    const data = Buffer.from("19 path=package/é\n11 mtime=0\n", "utf8");
+    const header = Buffer.alloc(512);
+    header.write(data.length.toString(8).padStart(11, "0"), 124, "ascii");
+    header[156] = "x".charCodeAt(0);
+    const padded = Buffer.alloc(512);
+    data.copy(padded);
+    assert.doesNotThrow(() => readTarballEntries(gzipSync(Buffer.concat([header, padded, tar]))));
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
