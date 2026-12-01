@@ -17,7 +17,7 @@ or approval to delete the monorepo prototype.
 
 ## All of the following must hold before the monorepo duplicate is deleted
 
-1. **Core contract layer published.** `@midnight-ntwrk/credential-compact` is
+1. **Core contract layer published.** `@midnightntwrk/credential-compact` is
    published to the npm registry at the version this repository pins
    (`0.2.0`), so the family's registry-clean dependency declaration is
    satisfiable. **SATISFIED** — `credential-compact@0.2.0` is published.

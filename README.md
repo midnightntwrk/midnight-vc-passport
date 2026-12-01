@@ -59,7 +59,7 @@ It is a pnpm + turbo workspace (`packages/*`), mirroring the
 family package depends only on registry-resolvable semver packages — published
 [`@midnight-ntwrk/compact-runtime`](https://www.npmjs.com/package/@midnight-ntwrk/compact-runtime)
 and the published contract layer
-[`@midnight-ntwrk/credential-compact`](https://www.npmjs.com/package/@midnight-ntwrk/credential-compact)
+[`@midnightntwrk/credential-compact`](https://www.npmjs.com/package/@midnightntwrk/credential-compact)
 (the generic VC/VP core from the `credential-*` core split). The generic
 Compact-value wire codec is inlined into the family package (no dependency on
 the monorepo's openid transport package).
@@ -70,6 +70,10 @@ This branch targets Ledger 9; the legacy-scope `0.1.0-rc5` is the
 pre-upgrade package. See [generated API and persisted data](packages/midnight-vc-passport/README.md#ledger-9-migration)
 for async contextual calls, removed metadata, and what the fixed rc5 vectors
 establish. The first stable Passport release has not yet been published.
+VC `1.0.0-rc3` was built in the DID `1.0.0-rc3` release train; Passport's
+consumer smoke is off-chain compatibility evidence, not proof of a DID or
+ledger deployment. See the [VC publish run](https://github.com/midnightntwrk/midnight-verifiable-credentials/actions/runs/46643949728)
+and the coordinated release evidence before promoting or publishing.
 
 ## Development
 
@@ -113,7 +117,7 @@ helper scripts, no managed source maps, version consistency). Adding a new
 publishable package under `packages/` flows into this output automatically.
 
 > **Published-core note:** the family's core contract dependency
-> `@midnight-ntwrk/credential-compact@1.0.0-rc1` is published to npm and is
+> `@midnightntwrk/credential-compact@1.0.0-rc3` is published to npm and is
 > built against the same `@midnight-ntwrk/compact-runtime@0.21.0` the family
 > pins, so the dependency graph resolves a single shared runtime instance for
 > both packages. The manifest is strictly
@@ -144,7 +148,7 @@ deletion are recorded in
 ## Related repositories
 
 - [midnight-verifiable-credentials](https://github.com/midnightntwrk/midnight-verifiable-credentials)
-  — the generic VC/VP core (now published as `@midnight-ntwrk/credential-compact`
+  — the generic VC/VP core (now published as `@midnightntwrk/credential-compact`
   from the `credential-*` core split) and the extraction source; see the
   [core credentials package](https://github.com/midnightntwrk/midnight-verifiable-credentials/blob/develop-history-2026-08-06/packages/core/primitives/credentials/README.md).
 - [midnight-did](https://github.com/midnightntwrk/midnight-did) — the

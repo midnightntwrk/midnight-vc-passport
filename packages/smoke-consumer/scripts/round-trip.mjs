@@ -37,7 +37,7 @@ import * as testing from '@midnightntwrk/midnight-vc-passport/testing';
 import * as managed from '@midnightntwrk/midnight-vc-passport/managed/digital-passport-credential/contract/index.js';
 
 const FAMILY = '@midnightntwrk/midnight-vc-passport';
-const CORE = '@midnight-ntwrk/credential-compact';
+const CORE = '@midnightntwrk/credential-compact';
 const RUNTIME = '@midnight-ntwrk/compact-runtime';
 const resolveHere = createRequire(import.meta.url);
 const familyEntry = realpathSync(resolveHere.resolve(FAMILY));

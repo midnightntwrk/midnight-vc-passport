@@ -21,7 +21,7 @@ Tier:
 Dependency direction:
 
 - depends on reusable core packages (`@midnight-ntwrk/compact-runtime@0.21.0` and
-  the published `@midnight-ntwrk/credential-compact` contract layer)
+  the published `@midnightntwrk/credential-compact` contract layer)
 - may be composed by Layer 3 contracts and Layer 4 adapters
 - does not depend on protocol/orchestration packages, demos, or standalone
   integration harnesses
@@ -215,7 +215,7 @@ instance. This test does not authorize removal of the monorepo prototype.
 
 ## Ledger 9 migration
 
-The Ledger 9 build pins `credential-compact@1.0.0-rc1` and
+The Ledger 9 build pins `credential-compact@1.0.0-rc3` and
 `compact-runtime@0.21.0` together. The published `0.1.0-rc5` is the
 pre-upgrade line. A consumer applying a seven-day release-age policy without
 the producer's existing core exemption must wait for that exact core version
@@ -276,7 +276,7 @@ pnpm --filter @midnightntwrk/midnight-vc-passport test
 ```
 
 The core compact contract is consumed through the published
-`@midnight-ntwrk/credential-compact` package: `scripts/stage-core-compact.mjs`
+`@midnightntwrk/credential-compact` package: `scripts/stage-core-compact.mjs`
 resolves its `./credentials.compact` subpath and stages the compact sources into
 a local include path before `compact compile`, so the family contract has no
 source-level coupling to the monorepo.

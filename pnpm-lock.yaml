@@ -72,9 +72,9 @@ importers:
       '@midnight-ntwrk/compact-runtime':
         specifier: 0.21.0
         version: 0.21.0
-      '@midnight-ntwrk/credential-compact':
-        specifier: 1.0.0-rc1
-        version: 1.0.0-rc1
+      '@midnightntwrk/credential-compact':
+        specifier: 1.0.0-rc3
+        version: 1.0.0-rc3
     devDependencies:
       '@midnight-ntwrk/midnight-js-network-id':
         specifier: 4.1.1
@@ -344,12 +344,12 @@ packages:
   '@midnight-ntwrk/compact-runtime@0.21.0':
     resolution: {integrity: sha512-M0tAjLul3nUhdAz8ZLV7BrNGR59Rg2l05pMOBwywPKlyJGqxsVhwB6+mpXXb6hnsgIJlwNQoezqLmaqnFM4S0g==}
 
-  '@midnight-ntwrk/credential-compact@1.0.0-rc1':
-    resolution: {integrity: sha512-u1P2yZGjFuCDUdIZsAV2wKFwZEpIx910odokfnDjHT9cxMOiiaGHkKoaB2mIidwhPdT2zekNiGuVz4AL7XArrQ==}
-    engines: {node: '>=24'}
-
   '@midnight-ntwrk/midnight-js-network-id@4.1.1':
     resolution: {integrity: sha512-g49IBK0In1Jt2wKgi18rUvoy1ShGVrfb/VvgWALkc9Noc6+4MX5NTLVg5zqu+CyO2waIGb5lqDPnAhTD9wPAOQ==}
+
+  '@midnightntwrk/credential-compact@1.0.0-rc3':
+    resolution: {integrity: sha512-JseIsc47Td/0/aRkK7dExajXf+Yh2FM8J+OqaywQMOo36pO6OO3Fbc0N2Qhm0r+vk47ByB2IlMGLXq8YoNZZaQ==}
+    engines: {node: '>=24'}
 
   '@midnightntwrk/onchain-runtime-v4@4.0.1':
     resolution: {integrity: sha512-drKRjU8FfrjXFuQXnTvoTwy2/MqBOUDKmJ2mJApcjHTfy4Og/OvYJ0pWm5+aJ7rhAFVyWn9yrIuz6zJPyAa0RQ==}
@@ -2077,11 +2077,11 @@ snapshots:
       '@types/object-inspect': 1.13.0
       object-inspect: 1.13.4
 
-  '@midnight-ntwrk/credential-compact@1.0.0-rc1':
+  '@midnight-ntwrk/midnight-js-network-id@4.1.1': {}
+
+  '@midnightntwrk/credential-compact@1.0.0-rc3':
     dependencies:
       '@midnight-ntwrk/compact-runtime': 0.21.0
-
-  '@midnight-ntwrk/midnight-js-network-id@4.1.1': {}
 
   '@midnightntwrk/onchain-runtime-v4@4.0.1': {}
 
