@@ -170,12 +170,14 @@ Before dispatching any publication, verify:
    after the run is Verified (step 6).
 3. Approve the run when the `npm-publish-stable` environment's reviewer prompt
    arrives.
-4. Watch the run. Expected sequence: context resolution → tool setup → npm
-   CLI trusted-publishing check → full gate (`pnpm run all`) → smoke
+4. Watch the run. Expected sequence: source gate → unprivileged build and
+   context resolution → tool setup → full gate (`pnpm run all`) → smoke
    round-trip → version preparation (stamped only into the ephemeral
    checkout) → pack + contract check + tarball consumer test → SPDX SBOMs →
-   dist-tag snapshot → evidence artifact upload → **publish** → **converge**
-   → **dist-tags** → **registry-test** → summary.
+   dist-tag snapshot → checksums and evidence artifact upload → protected
+   publisher verifies the artifact ID, ZIP digest, checksums and package
+   identity → isolated **publish** → unprivileged **converge** → **dist-tags**
+   → **registry-test** → summary.
 5. Read the outcome at the top of the run summary (see below), then record
    the release in the root and package changelogs.
 6. For a Verified `rc` or `release` run,
@@ -189,7 +191,8 @@ nothing is best-effort. The step ids map onto the run summary's outcome:
 | First failing step | Summary outcome | Meaning |
 | ------------------ | --------------- | ------- |
 | `publish` (or an earlier step) | **Rejected** | `npm publish` failed or the preflight refused the version, or the run stopped before publishing ("not attempted"). Nothing is claimed to exist on the registry. |
-| `converge` | **Accepted, propagation timed out** | npm reported success, but the version was not Visible within the budget. It may still appear — do **not** assume the version is absent. |
+| verification setup | **Accepted, verification not completed** | The publish job succeeded, but verification did not reach convergence. Inspect the registry and verification job. |
+| `converge` | **Accepted, convergence failed** | The convergence step failed or was cancelled. Inspect its log and the registry; do not assume the version is absent. |
 | `dist-tags` or `registry-test` | **Visible, verification failed** | The version is served with the packed payload, but the dist-tag check or the clean registry install failed. |
 | none | **Verified** | The only green outcome. |
 
@@ -200,6 +203,10 @@ What each stage checks:
   dist-tag must already resolve to it (a tokenless no-op); otherwise the run
   fails before publishing. For an absent version, `npm publish` runs **once**
   and is never retried. Success means Accepted, nothing more.
+- npm runs from a temporary directory with isolated configuration and bounded
+  output and duration. The runner bounds its own completion; a descendant that
+  deliberately leaves its process group can outlive it and is not guaranteed
+  to be terminated.
 - **converge** (`wait-for-npm-packages.mjs`): the single convergence gate.
   It polls the registry every **30 seconds for at most 300 seconds** (each
   read time-bounded) until the exact version is Visible: served, its
@@ -265,8 +272,7 @@ git push origin "v${VERSION}"
   rather than force-pushing.
 - The tag is for navigation, not authority: the provenance attestation is
   the signed record of the source commit. The workflow does not push tags
-  itself, because that would need `contents: write` in the publish job
-  (tracked with the job split in #18).
+  itself; the protected publish job has no `contents: write` permission.
 - Tags are not GitHub Releases: no new Releases are created.
 
 ## Retry and rollback

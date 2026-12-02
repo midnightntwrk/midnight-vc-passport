@@ -275,9 +275,12 @@ jobs:
               cancelled) DETAIL="the publish step was cancelled; its result is uncertain, so inspect the registry" ;;
               *) DETAIL="not attempted: the run stopped before the publish step (${PUBLISH_OUTCOME:-no outcome})" ;;
             esac
+          elif [ -z "$CONVERGE_OUTCOME" ] || [ "$CONVERGE_OUTCOME" = "skipped" ]; then
+            OUTCOME="Accepted, verification not completed"
+            DETAIL="the publish job succeeded, but verification did not reach the convergence step; inspect the verification job and registry"
           elif [ "$CONVERGE_OUTCOME" != "success" ]; then
-            OUTCOME="Accepted, propagation timed out"
-            DETAIL="npm publish reported success, but the version was not Visible within the convergence budget (converge: ${CONVERGE_OUTCOME:-no outcome}); the version may still appear on the registry"
+            OUTCOME="Accepted, convergence failed"
+            DETAIL="the publish job succeeded, but the convergence step failed or was cancelled; inspect the job and registry before retrying"
           elif [ "$DIST_TAGS_OUTCOME" != "success" ] || [ "$REGISTRY_TEST_OUTCOME" != "success" ]; then
             OUTCOME="Visible, verification failed"
             DETAIL="the version is Visible, but downstream verification failed (dist-tags: ${DIST_TAGS_OUTCOME:-no outcome}, registry consumer test: ${REGISTRY_TEST_OUTCOME:-no outcome})"

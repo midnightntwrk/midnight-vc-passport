@@ -2039,8 +2039,10 @@ test("publish workflow summary: classifies every outcome combination", () => {
     [["", "", "", ""], "Rejected", /not attempted/u],
     [["failure", "skipped", "skipped", "skipped"], "Rejected", /npm publish failed/u],
     [["cancelled", "skipped", "skipped", "skipped"], "Rejected", /inspect the registry/u],
-    [["success", "failure", "skipped", "skipped"], "Accepted, propagation timed out", /may still appear/u],
-    [["success", "cancelled", "skipped", "skipped"], "Accepted, propagation timed out", /converge: cancelled/u],
+    [["success", "", "", ""], "Accepted, verification not completed", /did not reach the convergence step/u],
+    [["success", "skipped", "skipped", "skipped"], "Accepted, verification not completed", /did not reach the convergence step/u],
+    [["success", "failure", "skipped", "skipped"], "Accepted, convergence failed", /inspect the job and registry/u],
+    [["success", "cancelled", "skipped", "skipped"], "Accepted, convergence failed", /inspect the job and registry/u],
     [["success", "success", "failure", "skipped"], "Visible, verification failed", /dist-tags: failure/u],
     [["success", "success", "success", "failure"], "Visible, verification failed", /registry consumer test: failure/u],
     [["success", "success", "success", "success"], "Verified", /published: Visible/u],
@@ -2060,7 +2062,7 @@ test("publish workflow summary: classifies every outcome combination", () => {
       assert.match(text, /never republishes an existing version/u, label);
       assert.doesNotMatch(text, /\bpublished\b/iu, label);
     }
-    if (expected === "Accepted, propagation timed out") {
+    if (expected.startsWith("Accepted,")) {
       assert.doesNotMatch(text, /nothing (was|is) published|not published/iu, label);
     }
   }
