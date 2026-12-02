@@ -1934,12 +1934,19 @@ test("publish workflow guard: artifact handoff and privilege separation cannot b
     (w) => { w.jobs.publish.steps[0].with["sparse-checkout"] = "."; },
     (w) => { w.jobs.publish.steps.push({ run: "pnpm run build" }); },
     (w) => { w.jobs.gate.steps[0].if = "${{ false }}"; },
+    (w) => { w.jobs.legacy = { permissions: { "id-token": "write", contents: "read" }, steps: [{ run: "bash legacy-publish.sh" }] }; },
+    (w) => { w.jobs.legacy = { permissions: {}, environment: "npm-publish-stable", steps: [{ run: "bash legacy-publish.sh" }] }; },
+    (w) => { w.jobs.legacy = { permissions: "write-all", steps: [{ run: "bash legacy-publish.sh" }] }; },
+    (w) => { w.jobs.legacy = { permissions: {}, environment: { name: "npm-publish-stable" }, steps: [{ run: "bash legacy-publish.sh" }] }; },
   ];
   for (const mutate of mutations) {
     const workflow = structuredClone(base);
     mutate(workflow);
     assert.notEqual(assertPublishWorkflow(workflow, "publish.yml").length, 0);
   }
+  const readOnly = structuredClone(base);
+  readOnly.jobs.audit = { permissions: { contents: "read" }, steps: [{ run: "echo audit" }] };
+  assert.deepEqual(assertPublishWorkflow(readOnly, "publish.yml"), []);
 });
 
 test("release handoff rehearsal uses the uploaded ID and digest without OIDC permission", () => {

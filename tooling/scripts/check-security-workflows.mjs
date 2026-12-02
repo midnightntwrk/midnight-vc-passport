@@ -251,6 +251,15 @@ export const assertPublishWorkflow = (workflow, relativePath) => {
   if (!same(jobs.publish?.permissions, { actions: "read", contents: "read", "id-token": "write" })) violations.push("job publish must grant exactly actions: read, contents: read and id-token: write");
   if (!same(jobs.verify?.permissions, { actions: "read", contents: "read" })) violations.push("verification must not have OIDC permission");
   if (!same(jobs.summary?.permissions, {})) violations.push("summary must have no permissions");
+  for (const [name, job] of Object.entries(jobs)) {
+    if (name === "publish") continue;
+    if (!job.permissions || typeof job.permissions !== "object" || Array.isArray(job.permissions) || job.permissions["id-token"] !== undefined) {
+      violations.push(`job ${name} must declare explicit permissions without id-token`);
+    }
+    if (job.environment !== undefined) {
+      violations.push(`job ${name} must not declare a protected environment`);
+    }
+  }
   if (jobs.build?.needs !== "gate" || jobs.publish?.needs !== "build" || !same(jobs.verify?.needs, ["build", "publish"])) violations.push("publication jobs must depend on gate, build and publish in order");
   const gate = jobs.gate?.steps?.[0];
   if ((jobs.gate?.steps ?? []).length !== 1 || gate?.if !== undefined || gate?.env?.SOURCE_REF !== "${{ github.ref }}" || gate?.env?.RELEASE_CHANNEL !== "${{ inputs.channel }}" || gate?.env?.EVENT_NAME !== "${{ github.event_name }}" || !["workflow_dispatch", "snapshot:refs/heads/develop", "rc:refs/heads/develop", "rc:refs/heads/main", "release:refs/heads/main"].every((item) => String(gate.run).includes(item))) violations.push("gate must enforce the dispatch channel and source ref");
