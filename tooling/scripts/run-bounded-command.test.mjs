@@ -72,6 +72,22 @@ test("terminates descendants holding pipes after their parent exits", { skip: pr
   }
 });
 
+test("does not wait indefinitely for pipes held by a detached descendant", { skip: process.platform === "win32" }, () => {
+  const item = fixture();
+  try {
+    const { elapsedMs, result } = run(
+      item.output,
+      200,
+      1_024,
+      'require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 4000)"], {stdio: "inherit", detached: true}).unref();',
+    );
+    assert.equal(result.status, 124, result.stderr);
+    assert.ok(elapsedMs < 2_000, `detached pipe timeout took ${elapsedMs}ms`);
+  } finally {
+    fs.rmSync(item.root, { force: true, recursive: true });
+  }
+});
+
 test("kills an unbounded output subprocess before it can exceed the cap", () => {
   const item = fixture();
   try {

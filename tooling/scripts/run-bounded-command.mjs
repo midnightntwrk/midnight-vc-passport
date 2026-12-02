@@ -94,6 +94,10 @@ export async function runBoundedCommand({
         if (reason != null) return;
         reason = nextReason;
         terminate(child);
+        // A detached descendant can retain inherited pipes after the process
+        // group is gone. Stop waiting for those pipes on a bounded failure.
+        child.stdout.destroy();
+        child.stderr.destroy();
       };
       const collect = (chunk) => {
         if (reason != null) return;
