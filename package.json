@@ -21,7 +21,7 @@
     "test:ci": "turbo run test:ci",
     "smoke": "pnpm --filter smoke-consumer smoke",
     "artifacts:pack": "bash ./tooling/scripts/pack-artifacts.sh",
-    "test:release-tooling": "node --test ./tooling/scripts/release-tooling.test.mjs ./tooling/scripts/run-bounded-command.test.mjs",
+    "test:release-tooling": "node --test ./tooling/scripts/release-tooling.test.mjs ./tooling/scripts/run-bounded-command.test.mjs ./tooling/scripts/isolated-npm.test.mjs",
     "all": "pnpm run check:security-workflows && pnpm run check:vulnerability-exceptions && pnpm run test:release-tooling && pnpm run lint && pnpm run typecheck && pnpm run build && pnpm run test:ci"
   },
   "devDependencies": {
