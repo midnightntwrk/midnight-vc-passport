@@ -44,9 +44,9 @@ a legacy-scope tarball locally. Historical run `46010514899`, artifact
 new-scope rc2 build artifact. In the commands below, set `VERSION`, `TAG`,
 `VC_ARCHIVE` (an absolute path), `VC_SOURCE_SHA` (the full commit SHA) and
 `VC_RUN_URL` from the handoff. Retain the handoff and command output as
-release evidence. Do not run these commands with untrusted shell input.
+release evidence. Run this block in Bash with trusted handoff values.
 
-```sh
+```bash
 set -euo pipefail
 : "${VERSION:?set the verified VC candidate version}"
 : "${TAG:?set the intended npm dist-tag}"
