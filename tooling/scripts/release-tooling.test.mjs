@@ -1942,6 +1942,23 @@ test("publish workflow guard: artifact handoff and privilege separation cannot b
   }
 });
 
+test("release handoff rehearsal uses the uploaded ID and digest without OIDC permission", () => {
+  const workflow = parseYaml(readFileSync(path.join(REPO_ROOT, ".github/workflows/release-handoff-rehearsal.yml"), "utf8"));
+  const pack = workflow.jobs.pack;
+  const rehearse = workflow.jobs.rehearse;
+  assert.equal(pack.permissions["id-token"], undefined);
+  assert.equal(rehearse.permissions["id-token"], undefined);
+  assert.equal(rehearse.needs, "pack");
+  assert.equal(pack.outputs.artifact_id, "${{ steps.upload.outputs.artifact-id }}");
+  assert.equal(pack.outputs.artifact_digest, "${{ steps.upload.outputs.artifact-digest }}");
+  const artifact = rehearse.steps.find((step) => step.id === "artifact");
+  assert.equal(artifact.env.ARTIFACT_ID, "${{ needs.pack.outputs.artifact_id }}");
+  assert.equal(artifact.env.EXPECTED_ARTIFACT_DIGEST, "${{ needs.pack.outputs.artifact_digest }}");
+  assert.equal(artifact.env.EXPECTED_CHECKSUMS_SHA256, "${{ needs.pack.outputs.checksums_sha256 }}");
+  assert.equal(artifact.run, "bash tooling/scripts/download-release-artifact.sh");
+  assert.ok(rehearse.steps.some((step) => String(step.run).includes('publish-npm-packages.sh --npm-tag rc --tarball "$VERIFIED_TARBALL"')));
+});
+
 test("publish workflow guard: reintroducing best-effort publication or the GitHub-Release path fails", () => {
   const base = parseYaml(
     readFileSync(path.join(REPO_ROOT, ".github/workflows/publish.yml"), "utf8"),
