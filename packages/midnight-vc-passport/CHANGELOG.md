@@ -12,6 +12,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Planned 1.0.0 (Draft)
+
+- Prepare the new-scope package `@midnightntwrk/midnight-vc-passport` for
+  stable publication. The compatible stable VC Compact pin and final package
+  contents must be verified before this draft becomes a release entry.
+- Preserve the generated API migration guidance below and revalidate the
+  packed-consumer round trip against the final stable dependency graph.
+
 ### Changed
 
 - Adopt the Ledger 9 cohort: `credential-compact@1.0.0-rc1`,
