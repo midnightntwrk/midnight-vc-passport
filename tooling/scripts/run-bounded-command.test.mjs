@@ -56,6 +56,22 @@ test("kills a subprocess that never exits at the wall-clock bound", () => {
   }
 });
 
+test("terminates descendants holding pipes after their parent exits", { skip: process.platform === "win32" }, () => {
+  const item = fixture();
+  try {
+    const { elapsedMs, result } = run(
+      item.output,
+      200,
+      1_024,
+      'require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {stdio: "inherit"}).unref();',
+    );
+    assert.equal(result.status, 124, result.stderr);
+    assert.ok(elapsedMs < 2_000, `descendant timeout took ${elapsedMs}ms`);
+  } finally {
+    fs.rmSync(item.root, { force: true, recursive: true });
+  }
+});
+
 test("kills an unbounded output subprocess before it can exceed the cap", () => {
   const item = fixture();
   try {

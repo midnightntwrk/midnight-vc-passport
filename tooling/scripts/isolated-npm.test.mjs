@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -22,6 +22,45 @@ test("isolated npm strips ambient variables and OIDC from reads", () => {
     });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout, "unset|unset|https://registry.npmjs.org/");
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test("registry reads ignore the caller project npmrc", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "passport-npm-project-"));
+  try {
+    writeFileSync(path.join(dir, ".npmrc"), "tag=caller-controlled\n");
+    const result = spawnSync("bash", [script, "read", "config", "get", "tag"], {
+      cwd: dir, encoding: "utf8", env: process.env,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), "latest");
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test("publication uses an absolute tarball from the isolated directory", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "passport-npm-publish-"));
+  try {
+    const npm = path.join(dir, "npm");
+    const output = path.join(dir, "invocation");
+    const tarball = path.join(dir, "package.tgz");
+    writeFileSync(tarball, "fixture");
+    writeFileSync(path.join(dir, ".npmrc"), "tag=caller-controlled\n");
+    writeFileSync(npm, `#!/bin/sh\nprintf '%s\\n' "$PWD" "$@" > '${output}'\n`);
+    chmodSync(npm, 0o755);
+    const env = { ...process.env, PATH: `${dir}:${process.env.PATH}` };
+    for (const name of ["ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL", "GITHUB_ACTIONS", "GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_REPOSITORY", "GITHUB_REPOSITORY_ID", "GITHUB_REPOSITORY_OWNER_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_RUN_ID", "GITHUB_SERVER_URL", "GITHUB_SHA", "GITHUB_WORKFLOW_REF", "RUNNER_ENVIRONMENT"]) env[name] = "fixture";
+    const result = spawnSync("bash", [script, "publish", "publish", tarball, "--tag", "latest"], { cwd: dir, encoding: "utf8", env });
+    assert.equal(result.status, 0, result.stderr);
+    const [cwd, command, argument, option, value] = readFileSync(output, "utf8").trim().split("\n");
+    assert.notEqual(cwd, dir);
+    assert.deepEqual([command, argument, option, value], ["publish", tarball, "--tag", "latest"]);
+    const relative = spawnSync("bash", [script, "publish", "publish", "package.tgz"], { cwd: dir, encoding: "utf8", env });
+    assert.notEqual(relative.status, 0);
+    assert.match(relative.stderr, /absolute packed tarball/u);
   } finally {
     rmSync(dir, { force: true, recursive: true });
   }

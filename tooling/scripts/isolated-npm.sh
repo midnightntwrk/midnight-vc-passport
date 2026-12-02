@@ -49,11 +49,18 @@ if [[ "$mode" == publish ]]; then
     fi
     environment+=("$name=${!name}")
   done
+  if [[ "${1:-}" != publish || "${2:-}" != /* || ! -f "${2:-}" ]]; then
+    echo 'isolated npm: publish requires an absolute packed tarball path' >&2
+    exit 1
+  fi
 fi
 status=0
-env -i "${environment[@]}" "$node_executable" "$script_dir/run-bounded-command.mjs" \
-  --timeout-ms "$timeout_ms" --output-limit 65536 --output-file "$home/output" -- \
-  "$npm_executable" "$@" || status=$?
+(
+  cd "$home"
+  env -i "${environment[@]}" "$node_executable" "$script_dir/run-bounded-command.mjs" \
+    --timeout-ms "$timeout_ms" --output-limit 65536 --output-file "$home/output" -- \
+    "$npm_executable" "$@"
+) || status=$?
 if [[ "$status" != 0 ]]; then
   if [[ "$mode" == read && "$status" == 1 ]] && grep -q 'E404' "$home/output"; then
     echo 'E404' >&2

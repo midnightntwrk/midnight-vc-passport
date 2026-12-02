@@ -56,11 +56,11 @@ function parseArguments(argv) {
 }
 
 function terminate(child) {
-  if (child.exitCode != null || child.signalCode != null) return;
   try {
     if (process.platform !== "win32" && child.pid != null) {
+      // The leader may have exited while descendants still hold our pipes.
       process.kill(-child.pid, "SIGKILL");
-    } else {
+    } else if (child.exitCode == null && child.signalCode == null) {
       child.kill("SIGKILL");
     }
   } catch {
