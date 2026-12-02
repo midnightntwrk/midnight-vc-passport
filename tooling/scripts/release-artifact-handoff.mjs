@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const MAX_FILE_BYTES = 100 * 1024 * 1024;
 const digest = (file) => {
@@ -39,4 +40,20 @@ export function verifyPackageChecksums({ directory, checksumsDigest }) {
     throw new Error("packed package digest mismatch");
   }
   return tarball;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    const [mode, first, second, third] = process.argv.slice(2);
+    if (mode === "archive" && third) {
+      verifyArtifactArchive({ artifactId: first, artifactDigest: second, archive: third });
+    } else if (mode === "packages" && second && third === undefined) {
+      process.stdout.write(`${verifyPackageChecksums({ directory: first, checksumsDigest: second })}\n`);
+    } else {
+      throw new Error("invalid handoff arguments");
+    }
+  } catch (error) {
+    console.error(`release artifact handoff: ${error.message}`);
+    process.exitCode = 1;
+  }
 }

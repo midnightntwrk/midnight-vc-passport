@@ -62,7 +62,7 @@ status=0
     "$npm_executable" "$@"
 ) || status=$?
 if [[ "$status" != 0 ]]; then
-  if [[ "$mode" == read && "$status" == 1 ]] && grep -q 'E404' "$home/output"; then
+  if [[ "$mode" == read && "${1:-}" == view && "$status" == 1 ]] && grep -Eq '^npm (error|ERR!) code E404$' "$home/output"; then
     echo 'E404' >&2
   else
     echo 'isolated npm: command failed; provider output suppressed' >&2

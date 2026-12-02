@@ -201,7 +201,7 @@ export const assertPublishWorkflow = (workflow, relativePath) => {
         step.run.includes("publish-npm-packages.sh"),
     ),
   );
-  if (publishJobs.length !== 1 || Object.keys(workflow.jobs ?? {}).length !== 1) {
+  if (publishJobs.length !== 1) {
     violations.push("must have exactly one job running publish-npm-packages.sh");
   }
   for (const job of publishJobs) {
@@ -217,7 +217,7 @@ export const assertPublishWorkflow = (workflow, relativePath) => {
     const publishIndex = steps.findIndex(
       (step) => typeof step.run === "string" && step.run.includes("publish-npm-packages.sh"),
     );
-    if (!steps.slice(0, publishIndex).some((step) =>
+    if (!(workflow.jobs?.build?.steps ?? []).some((step) =>
       step.run === "node tooling/scripts/check-release-scope.mjs" && step.if === undefined && step["continue-on-error"] === undefined,
     )) {
       violations.push("publish job must run the new-scope release gate before publishing");
@@ -225,14 +225,14 @@ export const assertPublishWorkflow = (workflow, relativePath) => {
     if (steps[publishIndex].id !== "publish") {
       violations.push("the npm publish step must carry id: publish (the summary classifies from it)");
     }
-    for (const step of steps) {
+    for (const step of Object.values(workflow.jobs ?? {}).flatMap((job) => job.steps ?? [])) {
       if (step["continue-on-error"] !== undefined) {
         violations.push(
           `step '${step.name ?? "<unnamed>"}' must not carry continue-on-error (publication is mandatory)`,
         );
       }
     }
-    for (const step of steps.slice(publishIndex + 1)) {
+    for (const step of Object.values(workflow.jobs ?? {}).flatMap((job) => job.steps ?? [])) {
       if (typeof step.if === "string" && step.if.includes("steps.publish.outcome")) {
         violations.push(
           `step '${step.name ?? "<unnamed>"}' must not be conditioned on steps.publish.outcome`,
@@ -243,22 +243,36 @@ export const assertPublishWorkflow = (workflow, relativePath) => {
   // Least-privilege permissions, at workflow and job level: exactly
   // contents: read (checkout) and id-token: write (the OIDC identity for npm
   // trusted publishing and the provenance signer).
-  const exactGrant = (permissions) => {
-    const grant = permissions ?? {};
-    return (
-      Object.keys(grant).length === 2 &&
-      grant.contents === "read" &&
-      grant["id-token"] === "write"
-    );
-  };
-  if (!exactGrant(workflow.permissions)) {
-    violations.push("workflow permissions must grant exactly contents: read and id-token: write");
+  const same = (value, expected) => JSON.stringify(value ?? null) === JSON.stringify(expected);
+  const jobs = workflow.jobs ?? {};
+  if (!same(workflow.permissions, { contents: "read" })) violations.push("workflow permissions must grant only contents: read");
+  if (!same(jobs.gate?.permissions, {})) violations.push("gate must have no permissions");
+  if (!same(jobs.build?.permissions, { contents: "read" })) violations.push("build must grant only contents: read");
+  if (!same(jobs.publish?.permissions, { actions: "read", contents: "read", "id-token": "write" })) violations.push("job publish must grant exactly actions: read, contents: read and id-token: write");
+  if (!same(jobs.verify?.permissions, { actions: "read", contents: "read" })) violations.push("verification must not have OIDC permission");
+  if (!same(jobs.summary?.permissions, {})) violations.push("summary must have no permissions");
+  if (jobs.build?.needs !== "gate" || jobs.publish?.needs !== "build" || !same(jobs.verify?.needs, ["build", "publish"])) violations.push("publication jobs must depend on gate, build and publish in order");
+  const gate = jobs.gate?.steps?.[0];
+  if ((jobs.gate?.steps ?? []).length !== 1 || gate?.if !== undefined || gate?.env?.SOURCE_REF !== "${{ github.ref }}" || gate?.env?.RELEASE_CHANNEL !== "${{ inputs.channel }}" || gate?.env?.EVENT_NAME !== "${{ github.event_name }}" || !["workflow_dispatch", "snapshot:refs/heads/develop", "rc:refs/heads/develop", "rc:refs/heads/main", "release:refs/heads/main"].every((item) => String(gate.run).includes(item))) violations.push("gate must enforce the dispatch channel and source ref");
+  const output = jobs.build?.outputs ?? {};
+  if (output.artifact_id !== "${{ steps.evidence.outputs.artifact-id }}" || output.artifact_digest !== "${{ steps.evidence.outputs.artifact-digest }}" || output.checksums_sha256 !== "${{ steps.checksums.outputs.sha256 }}") violations.push("build must expose immutable artifact ID, digest and checksum digest");
+  for (const name of ["publish", "verify"]) {
+    const artifact = (jobs[name]?.steps ?? []).find((step) => step.id === "artifact");
+    if (artifact?.run !== "bash tooling/scripts/download-release-artifact.sh" || artifact.if !== undefined || artifact.env?.ARTIFACT_ID !== "${{ needs.build.outputs.artifact_id }}" || artifact.env?.EXPECTED_ARTIFACT_DIGEST !== "${{ needs.build.outputs.artifact_digest }}" || artifact.env?.EXPECTED_CHECKSUMS_SHA256 !== "${{ needs.build.outputs.checksums_sha256 }}" || artifact.env?.RELEASE_VERSION !== "${{ needs.build.outputs.version }}") violations.push(`${name} must verify the exact build artifact and checksums`);
   }
-  for (const [jobName, job] of Object.entries(workflow.jobs ?? {})) {
-    if (!exactGrant(job.permissions)) {
-      violations.push(`job ${jobName} must grant exactly contents: read and id-token: write`);
-    }
-  }
+  const publishSteps = jobs.publish?.steps ?? [];
+  const expectedPublishSteps = ["Checkout immutable publisher scripts", "Set up publication Node.js", "Download and verify build artifact", "Check npm trusted publishing version", "Publish the verified absolute tarball", "Remove verified staging directory"];
+  if (!same(publishSteps.map((step) => step.name), expectedPublishSteps)) violations.push("publisher must contain only the reviewed steps in order");
+  const checkout = publishSteps[0];
+  const sparseFiles = String(checkout?.with?.["sparse-checkout"] ?? "").trim().split(/\s+/u);
+  if (!String(checkout?.uses ?? "").startsWith("actions/checkout@") || checkout?.with?.ref !== "${{ github.sha }}" || checkout?.with?.["persist-credentials"] !== false || checkout?.with?.["sparse-checkout-cone-mode"] !== false || !same(sparseFiles, [".nvmrc", "tooling/scripts/download-release-artifact.sh", "tooling/scripts/release-artifact-handoff.mjs", "tooling/scripts/publish-npm-packages.sh", "tooling/scripts/isolated-npm.sh", "tooling/scripts/run-bounded-command.mjs", "tooling/scripts/npm-package-identity.mjs"])) violations.push("publisher must use the immutable sparse checkout");
+  for (const step of publishSteps.slice(0, -1)) if (step.if !== undefined) violations.push("publisher prerequisite steps must not be conditional");
+  if (publishSteps.findIndex((step) => step.id === "artifact") < 0 || publishSteps.findIndex((step) => step.id === "artifact") >= publishSteps.findIndex((step) => step.id === "publish")) violations.push("artifact verification must precede publication");
+  const evidence = (jobs.build?.steps ?? []).find((step) => step.id === "evidence");
+  if (!String(evidence?.uses ?? "").startsWith("actions/upload-artifact@") || evidence?.if !== undefined || evidence?.with?.path !== "tooling/artifacts/") violations.push("build must upload the release evidence unconditionally");
+  const publication = (jobs.publish?.steps ?? []).find((step) => step.id === "publish");
+  if (publication?.env?.VERIFIED_TARBALL !== "${{ steps.artifact.outputs.tarball }}" || publication?.env?.PASSPORT_PUBLISH_LOCKED !== "1" || publication?.env?.RELEASE_NPM_TAG !== "${{ needs.build.outputs.npm_tag }}" || publication.run !== 'bash tooling/scripts/publish-npm-packages.sh --npm-tag "$RELEASE_NPM_TAG" --tarball "$VERIFIED_TARBALL"') violations.push("publication must use the verified tarball in locked mode");
+  if ((jobs.publish?.steps ?? []).some((step) => /pnpm|compact|artifacts:pack/u.test(String(step.run ?? "")) || String(step.uses ?? "").startsWith("./"))) violations.push("publisher must not run repository build code");
 
   // No npm token anywhere: trusted publishing authenticates through the
   // OIDC exchange only, and no secret may override it.
@@ -445,7 +459,7 @@ const main = () => {
   }
 
   console.log(
-    "Security workflow contract is valid: branch coverage, dedicated Scorecard publication, public dependency review, Dependabot, immutable action refs, checkout credential hygiene, and the publication workflow contract (dispatch-only trigger, channel gate, npm CLI trusted-publishing floor, locked npmjs registry, protected npm-publish-stable environment, zero token references, mandatory publication with no best-effort or outcome-guarded steps, no GitHub-Release path, permissions: contents read + id-token write).",
+    "Security workflow contract is valid: branch coverage, Scorecard, dependency review, pinned actions, checkout hygiene, and dispatch-only publication with source gating, isolated OIDC permissions, artifact handoff, locked npm registry and protected environment.",
   );
 };
 

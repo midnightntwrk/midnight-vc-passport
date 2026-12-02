@@ -740,7 +740,7 @@ test("publish-script contract: registry lockdown, provenance, public access, tag
   assert.doesNotMatch(script, /npm dist-tag|DIST_TAG_COMMAND/u);
   // The publisher never polls: the convergence gate is the only wait.
   assert.doesNotMatch(script, /NPM_VIEW_RETRIES|NPM_VIEW_INTERVAL|view_json_until|sleep /u);
-  assert.equal(script.match(/^\s*npm publish /gmu)?.length, 1, "exactly one npm publish invocation");
+  assert.equal(script.match(/^\s*bash "\$\{SCRIPT_DIR\}\/isolated-npm\.sh" publish publish /gmu)?.length, 1, "exactly one isolated npm publish invocation");
   // Trusted publishing: an ambient npm token must be refused, never required.
   assert.match(script, /NODE_AUTH_TOKEN\/NPM_TOKEN must not be set/u);
   assert.doesNotMatch(script, /NODE_AUTH_TOKEN is not set/u);
@@ -791,6 +791,7 @@ const makePublishSandbox = (prefix) => {
   const binDir = path.join(work, "bin");
   mkdirSync(binDir);
   const publishLog = path.join(work, "publish.log");
+  const publishFail = path.join(work, "publish-fail");
   const viewLog = path.join(work, "view.log");
   const tagsFile = path.join(work, "tags.json");
   writeFileSync(publishLog, "");
@@ -803,8 +804,8 @@ const makePublishSandbox = (prefix) => {
       "#!/usr/bin/env bash",
       "set -euo pipefail",
       'if [ "${1:-}" = "publish" ]; then',
-      "  printf '%s\\n' \"$*\" >> \"${MOCK_PUBLISH_LOG}\"",
-      '  if [ -n "${MOCK_PUBLISH_FAIL:-}" ]; then echo "npm error code E403" >&2; exit 1; fi',
+      `  printf '%s\\n' "$*" >> '${publishLog}'`,
+      `  if [ -f '${publishFail}' ]; then echo "npm error code E403" >&2; exit 1; fi`,
       "  exit 0",
       "fi",
       'echo "unsupported npm subcommand: $*" >&2',
@@ -812,10 +813,13 @@ const makePublishSandbox = (prefix) => {
     ].join("\n")}\n`,
   );
   chmodSync(shim, 0o755);
-  const run = (extra = {}) =>
-    bash(path.join(SCRIPTS, "publish-npm-packages.sh"), ["--npm-tag", "rc", "--artifacts-dir", artifacts], {
+  const run = (extra = {}) => {
+    if (extra.MOCK_PUBLISH_FAIL) writeFileSync(publishFail, "1");
+    const oidc = Object.fromEntries(["ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL", "GITHUB_ACTIONS", "GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_REPOSITORY", "GITHUB_REPOSITORY_ID", "GITHUB_REPOSITORY_OWNER_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_RUN_ID", "GITHUB_SERVER_URL", "GITHUB_SHA", "GITHUB_WORKFLOW_REF", "RUNNER_ENVIRONMENT"].map((name) => [name, "fixture"]));
+    return bash(path.join(SCRIPTS, "publish-npm-packages.sh"), ["--npm-tag", "rc", "--artifacts-dir", artifacts], {
       env: {
         ...process.env,
+        ...oidc,
         PATH: `${binDir}:${process.env.PATH}`,
         NPM_VIEW_COMMAND: `node ${mockView}`,
         MOCK_VIEW_LOG: viewLog,
@@ -824,6 +828,7 @@ const makePublishSandbox = (prefix) => {
         ...extra,
       },
     });
+  };
   const lines = (file) => readFileSync(file, "utf8").split("\n").filter(Boolean);
   return {
     work,
@@ -1779,7 +1784,7 @@ test("publish workflow guard: mutated workflows fail (push trigger, widened or n
   );
 
   // Registry-only permission shape, at job and workflow level: widened …
-  const REGISTRY_GRANT = "exactly contents: read and id-token: write";
+  const REGISTRY_GRANT = "exactly actions: read, contents: read and id-token: write";
   const grants = [
     ["widened", { contents: "read", "id-token": "write", packages: "write" }],
     ["narrowed", { contents: "read" }],
@@ -1795,14 +1800,16 @@ test("publish workflow guard: mutated workflows fail (push trigger, widened or n
       ),
       `job-level ${label} grant must fail`,
     );
-    const workflowLevel = structuredClone(base);
-    workflowLevel.permissions = permissions;
-    assert.ok(
-      assertPublishWorkflow(workflowLevel, "publish.yml").some((violation) =>
-        violation.includes(`workflow permissions must grant ${REGISTRY_GRANT}`),
-      ),
-      `workflow-level ${label} grant must fail`,
-    );
+    if (JSON.stringify(permissions) !== JSON.stringify({ contents: "read" })) {
+      const workflowLevel = structuredClone(base);
+      workflowLevel.permissions = permissions;
+      assert.ok(
+        assertPublishWorkflow(workflowLevel, "publish.yml").some((violation) =>
+          violation.includes("workflow permissions must grant only contents: read"),
+        ),
+        `workflow-level ${label} grant must fail`,
+      );
+    }
   }
 
   // The trusted-publishing environment gate must never be dropped.
@@ -1822,7 +1829,7 @@ test("publish workflow guard: mutated workflows fail (push trigger, widened or n
     ),
   );
   const skippedScopeGate = structuredClone(base);
-  skippedScopeGate.jobs.publish.steps.find((step) => step.run === "node tooling/scripts/check-release-scope.mjs").if = "${{ false }}";
+  skippedScopeGate.jobs.build.steps.find((step) => step.run === "node tooling/scripts/check-release-scope.mjs").if = "${{ false }}";
   assert.ok(
     assertPublishWorkflow(skippedScopeGate, "publish.yml").some((violation) =>
       violation.includes("new-scope release gate"),
@@ -1850,7 +1857,7 @@ test("publish workflow guard: mutated workflows fail (push trigger, widened or n
   );
 
   const gateless = structuredClone(base);
-  gateless.jobs.publish.steps = gateless.jobs.publish.steps.filter(
+  gateless.jobs.build.steps = gateless.jobs.build.steps.filter(
     (step) => !String(step.run ?? "").includes("release-resolve-context.sh"),
   );
   assert.ok(
@@ -1883,7 +1890,7 @@ test("publish workflow guard: mutated workflows fail (push trigger, widened or n
   // Template-injection regression: a ${{ }} expansion inside a run: script
   // must fail the guard even when everything else is intact.
   const inlineExpansion = structuredClone(base);
-  const gateStep = inlineExpansion.jobs.publish.steps.find((step) =>
+  const gateStep = inlineExpansion.jobs.build.steps.find((step) =>
     String(step.run ?? "").includes("release-resolve-context.sh"),
   );
   gateStep.run =
@@ -1909,11 +1916,37 @@ test("publish workflow guard: mutated workflows fail (push trigger, widened or n
   assert.deepEqual(externalActionPinningViolations(base, "publish.yml"), []);
 });
 
+test("publish workflow guard: artifact handoff and privilege separation cannot be bypassed", () => {
+  const base = parseYaml(readFileSync(path.join(REPO_ROOT, ".github/workflows/publish.yml"), "utf8"));
+  const mutations = [
+    (w) => { w.jobs.build.permissions["id-token"] = "write"; },
+    (w) => { w.jobs.verify.permissions["id-token"] = "write"; },
+    (w) => { w.jobs.publish.needs = "gate"; },
+    (w) => { w.jobs.build.outputs.artifact_id = "123"; },
+    (w) => { w.jobs.build.outputs.artifact_digest = "unverified"; },
+    (w) => { w.jobs.build.outputs.checksums_sha256 = "unverified"; },
+    (w) => { w.jobs.publish.steps.find((step) => step.id === "artifact").env.ARTIFACT_ID = "123"; },
+    (w) => { w.jobs.publish.steps.find((step) => step.id === "artifact").env.EXPECTED_ARTIFACT_DIGEST = "unverified"; },
+    (w) => { w.jobs.publish.steps.find((step) => step.id === "artifact").env.EXPECTED_CHECKSUMS_SHA256 = "unverified"; },
+    (w) => { w.jobs.publish.steps.find((step) => step.id === "publish").env.VERIFIED_TARBALL = "unverified.tgz"; },
+    (w) => { w.jobs.publish.steps.find((step) => step.id === "publish").run += "; echo unexpected"; },
+    (w) => { w.jobs.publish.steps.find((step) => step.id === "artifact").if = "${{ false }}"; },
+    (w) => { w.jobs.publish.steps[0].with["sparse-checkout"] = "."; },
+    (w) => { w.jobs.publish.steps.push({ run: "pnpm run build" }); },
+    (w) => { w.jobs.gate.steps[0].if = "${{ false }}"; },
+  ];
+  for (const mutate of mutations) {
+    const workflow = structuredClone(base);
+    mutate(workflow);
+    assert.notEqual(assertPublishWorkflow(workflow, "publish.yml").length, 0);
+  }
+});
+
 test("publish workflow guard: reintroducing best-effort publication or the GitHub-Release path fails", () => {
   const base = parseYaml(
     readFileSync(path.join(REPO_ROOT, ".github/workflows/publish.yml"), "utf8"),
   );
-  const stepById = (workflow, id) => workflow.jobs.publish.steps.find((step) => step.id === id);
+  const stepById = (workflow, id) => workflow.jobs[id === "publish" ? "publish" : "verify"].steps.find((step) => step.id === id);
   for (const id of ["publish", "converge", "dist-tags", "registry-test"]) {
     assert.ok(stepById(base, id), `the workflow must carry the step id '${id}'`);
   }
@@ -1956,7 +1989,7 @@ test("publish workflow guard: reintroducing best-effort publication or the GitHu
 /** Runs the workflow's summary script with the given step outcomes. */
 const runSummary = (outcomes) => {
   const workflow = parseYaml(readFileSync(path.join(REPO_ROOT, ".github/workflows/publish.yml"), "utf8"));
-  const step = workflow.jobs.publish.steps.find((candidate) => candidate.name === "Write the publication summary");
+  const step = workflow.jobs.summary.steps.find((candidate) => candidate.name === "Write the publication summary");
   const work = mkdtempSync(path.join(tmpdir(), "publish-summary-"));
   try {
     const script = path.join(work, "summary.sh");
@@ -1987,17 +2020,17 @@ const runSummary = (outcomes) => {
 
 test("publish workflow summary: classifies every outcome combination", () => {
   const workflow = parseYaml(readFileSync(path.join(REPO_ROOT, ".github/workflows/publish.yml"), "utf8"));
-  const step = workflow.jobs.publish.steps.find((candidate) => candidate.name === "Write the publication summary");
+  const step = workflow.jobs.summary.steps.find((candidate) => candidate.name === "Write the publication summary");
   assert.equal(step.if, "always()");
   // Step outcomes reach the script through env only.
   assert.doesNotMatch(step.run, /steps\./u);
   assert.deepEqual(
     [step.env.PUBLISH_OUTCOME, step.env.CONVERGE_OUTCOME, step.env.DIST_TAGS_OUTCOME, step.env.REGISTRY_TEST_OUTCOME],
     [
-      "${{ steps.publish.outcome }}",
-      "${{ steps.converge.outcome }}",
-      "${{ steps.dist-tags.outcome }}",
-      "${{ steps.registry-test.outcome }}",
+      "${{ needs.publish.result }}",
+      "${{ needs.verify.outputs.converge }}",
+      "${{ needs.verify.outputs.dist_tags }}",
+      "${{ needs.verify.outputs.registry_test }}",
     ],
   );
 

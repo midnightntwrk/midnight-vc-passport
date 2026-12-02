@@ -86,7 +86,7 @@ test("isolated npm suppresses provider errors except a bounded E404 marker", () 
   const dir = mkdtempSync(path.join(os.tmpdir(), "passport-npm-error-"));
   try {
     const npm = path.join(dir, "npm");
-    writeFileSync(npm, '#!/bin/sh\necho "provider-secret E404" >&2\nexit 1\n');
+    writeFileSync(npm, '#!/bin/sh\necho "provider-secret" >&2\necho "npm error code E404" >&2\nexit 1\n');
     chmodSync(npm, 0o755);
     const result = spawnSync("bash", [script, "read", "view"], {
       encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
