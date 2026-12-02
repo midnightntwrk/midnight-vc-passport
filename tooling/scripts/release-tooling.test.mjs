@@ -79,14 +79,21 @@ test("release scope gate requires the new Passport name and an exact new-scope V
   const dir = mkdtempSync(path.join(tmpdir(), "passport-scope-gate-"));
   try {
     const manifest = path.join(dir, "package.json");
-    const check = (name, dependencies) => {
+    const check = (name, dependencies, channel = "rc") => {
       writeFileSync(manifest, JSON.stringify({ name, dependencies }));
-      return node([path.join(SCRIPTS, "check-release-scope.mjs"), manifest]).status;
+      return node([path.join(SCRIPTS, "check-release-scope.mjs"), manifest], {
+        env: { ...process.env, RELEASE_CHANNEL: channel },
+      }).status;
     };
     const newCore = "@midnightntwrk/credential-compact";
     const oldCore = "@midnight-ntwrk/credential-compact";
     assert.equal(check(FAMILY, { [newCore]: "1.0.0-rc3" }), 0);
     assert.equal(check(FAMILY, { [newCore]: "1.0.0" }), 0);
+    assert.equal(check(FAMILY, { [newCore]: "1.0.0" }, "release"), 0);
+    assert.equal(check(FAMILY, { [newCore]: "1.0.0-rc3" }, "snapshot"), 0);
+    assert.notEqual(check(FAMILY, { [newCore]: "1.0.0-rc3" }, "release"), 0);
+    assert.notEqual(check(FAMILY, { [newCore]: "1.0.0" }, ""), 0);
+    assert.notEqual(check(FAMILY, { [newCore]: "1.0.0" }, "nightly"), 0);
     assert.notEqual(check(FAMILY, { [oldCore]: "1.0.0-rc1" }), 0);
     assert.notEqual(check(FAMILY, { [newCore]: "^1.0.0" }), 0);
     assert.notEqual(check(FAMILY, { [newCore]: "1.0.0", [oldCore]: "1.0.0" }), 0);
@@ -1738,6 +1745,13 @@ test("publish workflow guard: mutated workflows fail (push trigger, widened or n
   skippedScopeGate.jobs.publish.steps.find((step) => step.run === "node tooling/scripts/check-release-scope.mjs").if = "${{ false }}";
   assert.ok(
     assertPublishWorkflow(skippedScopeGate, "publish.yml").some((violation) =>
+      violation.includes("new-scope release gate"),
+    ),
+  );
+  const missingScopeChannel = structuredClone(base);
+  delete missingScopeChannel.jobs.publish.steps.find((step) => step.run === "node tooling/scripts/check-release-scope.mjs").env.RELEASE_CHANNEL;
+  assert.ok(
+    assertPublishWorkflow(missingScopeChannel, "publish.yml").some((violation) =>
       violation.includes("new-scope release gate"),
     ),
   );

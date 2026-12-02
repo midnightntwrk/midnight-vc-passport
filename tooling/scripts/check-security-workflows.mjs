@@ -218,7 +218,9 @@ export const assertPublishWorkflow = (workflow, relativePath) => {
       (step) => typeof step.run === "string" && step.run.includes("publish-npm-packages.sh"),
     );
     if (!steps.slice(0, publishIndex).some((step) =>
-      step.run === "node tooling/scripts/check-release-scope.mjs" && step.if === undefined && step["continue-on-error"] === undefined,
+      step.run === "node tooling/scripts/check-release-scope.mjs" &&
+      step.env?.RELEASE_CHANNEL === "${{ inputs.channel }}" &&
+      step.if === undefined && step["continue-on-error"] === undefined,
     )) {
       violations.push("publish job must run the new-scope release gate before publishing");
     }

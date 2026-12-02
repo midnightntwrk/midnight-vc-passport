@@ -31,5 +31,6 @@ Legacy-scope packages and historical release records remain immutable.
    the evidence and tag the commit only after verification. The first stable
    release additionally waits for stable DID and compatible stable VC.
 
-The scope gate enforces a new-scope exact VC pin but does not prove provenance
-or artifact identity; the independent verification above remains mandatory.
+The scope gate enforces a new-scope exact VC pin and rejects an RC dependency
+for the stable release channel. It does not prove provenance, artifact identity,
+or DID/VC compatibility; the independent verification above remains mandatory.
