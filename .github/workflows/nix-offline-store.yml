@@ -1,0 +1,28 @@
+name: Nix offline store
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-darwin:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - name: Verify the offline store
+        shell: bash
+        run: |
+          set -euo pipefail
+          drv=$(nix derivation show -r .#npm-artifacts | jq -r '
+            (if has("derivations") then .derivations else . end) | keys[] |
+            select(endswith("-pnpm-offline-store.drv")) |
+            if startswith("/nix/store/") then . else "/nix/store/" + . end')
+          test -n "$drv"
+          nix build "$drv^*" --no-link -L
