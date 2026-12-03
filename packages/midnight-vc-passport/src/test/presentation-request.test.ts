@@ -16,7 +16,6 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { setNetworkId } from '@midnight-ntwrk/midnight-js-network-id';
 import { describe, expect, it } from 'vitest';
 
 import { pureCircuits } from '../managed/digital-passport-credential/contract/index.js';
@@ -25,8 +24,6 @@ import {
   createSigner,
   signProof,
 } from '../testing/credential-fixtures.js';
-
-setNetworkId('undeployed');
 
 const modelSource = readFileSync(
   path.resolve(import.meta.dirname, '..', 'digital-passport-credential', 'model.compact'),

@@ -29,19 +29,19 @@ The package SHALL expose exactly these entry points: the root entry (family cont
 
 ### Requirement: Registry-resolvable dependencies
 
-The **publishable manifest** SHALL depend only on packages resolvable from the npm registry at pinned semantic versions — the published contract layer `@midnight-ntwrk/credential-compact` (pinned to the Ledger 9 `1.0.0-rc1`, built with Compact 0.36.0 and the same runtime as Passport) and `@midnight-ntwrk/compact-runtime` pinned to `0.21.0`. The publishable manifest SHALL contain no `workspace:`, `file:`, git, URL, or sibling-path dependencies, and no dependency on the monorepo's openid package.
+The **publishable manifest** SHALL depend only on packages resolvable from the npm registry at pinned semantic versions — the published contract layer `@midnightntwrk/credential-compact` (pinned to the Ledger 9 `1.0.0`, built with Compact 0.36.0 and the same runtime as Passport) and `@midnight-ntwrk/compact-runtime` pinned to `0.21.0`. The publishable manifest SHALL contain no `workspace:`, `file:`, git, URL, or sibling-path dependencies, and no dependency on the monorepo's openid package.
 
 The runtime-version guard contract SHALL hold for both code paths that load generated contract code:
 
 - The family's own managed artifacts SHALL carry the compiler-emitted guard for 0.21.0 (see `repository-toolchain`: Native runtime-version guard).
 - The published `credential-compact` prebuilt JavaScript SHALL carry its own published guard for `0.21.0`. Core and family SHALL load the same `compact-runtime@0.21.0` instance, without a workspace link or producer override.
 
-The family SHALL consume the core's managed contract API through the package specifier the core exports it at (the root export `@midnight-ntwrk/credential-compact`); the core's former `./contract`, `./jubjub`, and `./holder-binding/*` subpath exports no longer exist and SHALL NOT be imported.
+The family SHALL consume the core's managed contract API through the package specifier the core exports it at (the root export `@midnightntwrk/credential-compact`); the core's former `./contract`, `./jubjub`, and `./holder-binding/*` subpath exports no longer exist and SHALL NOT be imported.
 
 #### Scenario: Publishable manifest is registry-clean
 
 - **WHEN** the publishable (family) package manifest is inspected
-- **THEN** it declares only registry-resolvable semver dependencies (`credential-compact@1.0.0-rc1`, `compact-runtime@0.21.0`), with no `workspace:`/`file:`/git/URL/sibling-path entries
+- **THEN** it declares only registry-resolvable semver dependencies (`credential-compact@1.0.0`, `compact-runtime@0.21.0`), with no `workspace:`/`file:`/git/URL/sibling-path entries
 
 #### Scenario: Registry resolution confirmed
 
@@ -98,7 +98,7 @@ The package SHALL carry everything needed to consume or rebuild it: compiled dis
 
 ### Requirement: Consumer consumability evidence
 
-The repository SHALL include a private consumer workspace and a smoke run that packs the built package, installs the exact tarball into a clean environment, type-checks and imports all public entry points, and exercises fresh issuance, presentation, verification and codec round-trips. The smoke SHALL separately check fixed pre-upgrade credential, proof and wire vectors with rejection cases; simulated signing/verification SHALL NOT be reported as chain proof or deployment evidence. The publishable manifest resolves its dependencies strictly from the npm registry — `@midnight-ntwrk/credential-compact` and `@midnight-ntwrk/compact-runtime` are both published, so the smoke is a genuine registry-resolution proof (no tarball staging, no overrides). This evidence establishes that the family is consumable as a normal npm package; authorizing deletion of the monorepo duplicate is a separate change in `midnight-verifiable-credentials`.
+The repository SHALL include a private consumer workspace and a smoke run that packs the built package, installs the exact tarball into a clean environment, type-checks and imports all public entry points, and exercises fresh issuance, presentation, verification and codec round-trips. The smoke SHALL separately check fixed pre-upgrade credential, proof and wire vectors with rejection cases; simulated signing/verification SHALL NOT be reported as chain proof or deployment evidence. The publishable manifest resolves its dependencies strictly from the npm registry — `@midnightntwrk/credential-compact` and `@midnight-ntwrk/compact-runtime` are both published, so the smoke is a genuine registry-resolution proof (no tarball staging, no overrides). This evidence establishes that the family is consumable as a normal npm package; authorizing deletion of the monorepo duplicate is a separate change in `midnight-verifiable-credentials`.
 
 #### Scenario: Smoke round-trip
 

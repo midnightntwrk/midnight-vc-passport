@@ -19,7 +19,7 @@
 // fresh consumer can install and use the family package exactly as published
 // (package-distribution: "Consumer consumability evidence").
 //
-// The core contract layer is published as @midnight-ntwrk/credential-compact,
+// The core contract layer is published as @midnightntwrk/credential-compact,
 // so the isolated install resolves every dependency (core + runtime) from the
 // npm registry — this is a genuine registry-resolution proof, not a staged one.
 

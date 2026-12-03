@@ -13,7 +13,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { setNetworkId } from '@midnight-ntwrk/midnight-js-network-id';
 import { describe, expect, it } from 'vitest';
 
 import { pureCircuits } from '../managed/digital-passport-credential/contract/index.js';
@@ -23,8 +22,6 @@ import {
   createDigitalPassportFixtureWithDateOfBirth,
   signProof,
 } from '../testing/credential-fixtures.js';
-
-setNetworkId('undeployed');
 
 describe('digital-passport credential: age predicate', () => {
   it('checks the private age witness against the committed date of birth', () => {

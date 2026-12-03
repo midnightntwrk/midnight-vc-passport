@@ -21,7 +21,7 @@ import {
   type Proof,
   pureCircuits as genericPureCircuits,
   type VerificationMethodRef,
-} from '@midnight-ntwrk/credential-compact';
+} from '@midnightntwrk/credential-compact';
 
 import {
   type CredentialProtocolFeatures,

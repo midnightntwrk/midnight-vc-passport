@@ -14,14 +14,11 @@ minimumReleaseAgeExclude:
     # Renovate security update: pnpm@10.34.5
     pnpm@10.34.5,
     # GHSA-ghv9-86vm-4v8m: remove this exact exception after 2026-12-05
-    # 18:48:48 UTC, when the patched release is seven days old.
+    # 18:49 UTC, when the patched release is more than seven days old.
     'cross-spawn@7.1.0',
-    # First-party package (published from midnightntwrk with npm provenance
-    # attestations): exempt by name so a fresh credential-compact release can
-    # be adopted without waiting out the window. The smoke consumer and the
-    # release consumer tests mirror this policy into their isolated installs
-    # rather than bypassing it.
-    '@midnight-ntwrk/credential-compact'
+    # Verified stable VC release: remove this exact maturity exception after
+    # 2026-12-10 13:55 UTC. Clean-consumer checks mirror the workspace policy.
+    '@midnightntwrk/credential-compact@1.0.0'
   ]
 trustPolicyExclude: []
 
