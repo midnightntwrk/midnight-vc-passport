@@ -1,6 +1,6 @@
 {
   "name": "midnight-vc-passport",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -21,7 +21,7 @@
     "test:ci": "turbo run test:ci",
     "smoke": "pnpm --filter smoke-consumer smoke",
     "artifacts:pack": "bash ./tooling/scripts/pack-artifacts.sh",
-    "test:release-tooling": "node --test ./tooling/scripts/release-tooling.test.mjs",
+    "test:release-tooling": "node --test ./tooling/scripts/release-tooling.test.mjs ./tooling/scripts/run-bounded-command.test.mjs ./tooling/scripts/isolated-npm.test.mjs ./tooling/scripts/release-artifact-handoff.test.mjs ./tooling/scripts/download-release-artifact.test.mjs",
     "all": "pnpm run check:security-workflows && pnpm run check:vulnerability-exceptions && pnpm run test:release-tooling && pnpm run lint && pnpm run typecheck && pnpm run build && pnpm run test:ci"
   },
   "devDependencies": {
