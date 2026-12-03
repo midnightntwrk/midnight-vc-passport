@@ -32,3 +32,20 @@ jobs:
           nix build "$drv^*" --no-link -L
       - name: Build the npm artifact
         run: nix build .#npm-artifacts --no-link -L
+      - name: Record Linux store file hashes after a failure
+        if: failure() && runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          store=$(find /nix/store -maxdepth 1 -type d -name '*-pnpm-offline-store' -print -quit)
+          test -n "$store"
+          cd "$store"
+          find . -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/nix-store-manifest.txt"
+          find . -type l -printf '%p -> %l\n' | sort >> "$RUNNER_TEMP/nix-store-manifest.txt"
+      - name: Upload Linux store diagnostics
+        if: failure() && runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nix-store-diagnostics
+          path: ${{ runner.temp }}/nix-store-manifest.txt
+          if-no-files-found: error
