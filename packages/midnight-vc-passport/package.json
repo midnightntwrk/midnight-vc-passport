@@ -94,10 +94,9 @@
   },
   "dependencies": {
     "@midnight-ntwrk/compact-runtime": "0.21.0",
-    "@midnightntwrk/credential-compact": "1.0.0-rc3"
+    "@midnightntwrk/credential-compact": "1.0.0"
   },
   "devDependencies": {
-    "@midnight-ntwrk/midnight-js-network-id": "4.1.1",
     "vitest": "4.1.12"
   },
   "files": [

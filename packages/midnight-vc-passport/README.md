@@ -215,7 +215,7 @@ instance. This test does not authorize removal of the monorepo prototype.
 
 ## Ledger 9 migration
 
-The Ledger 9 build pins `credential-compact@1.0.0-rc3` and
+The Ledger 9 build pins `credential-compact@1.0.0` and
 `compact-runtime@0.21.0` together. The published `0.1.0-rc5` is the
 pre-upgrade line. A consumer applying a seven-day release-age policy without
 the producer's existing core exemption must wait for that exact core version
