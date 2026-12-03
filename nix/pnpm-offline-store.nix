@@ -60,6 +60,10 @@ stdenv.mkDerivation {
 
     corepack pnpm fetch --store-dir "$out/pnpm-store"
 
+    # Project registrations point at the temporary build workspace and encode
+    # its path; they are not needed for an offline install.
+    rm -rf "$out/pnpm-store/v10/projects"
+
     # pnpm stamps wall-clock `checkedAt` into the store index; zero them so the
     # fixed-output hash is reproducible across machines.
     find "$out/pnpm-store/v10/index" -type f -name '*.json' \
