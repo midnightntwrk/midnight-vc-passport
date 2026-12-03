@@ -54,6 +54,7 @@ cd "${REPO_ROOT}"
 
 NPM_TAG=""
 ARTIFACTS_DIR="${REPO_ROOT}/tooling/artifacts/npm"
+VERIFIED_TARBALL=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --npm-tag)
@@ -67,6 +68,12 @@ while [ "$#" -gt 0 ]; do
       if [[ "${ARTIFACTS_DIR}" != /* ]]; then
         ARTIFACTS_DIR="${REPO_ROOT}/${ARTIFACTS_DIR}"
       fi
+      shift 2
+      ;;
+    --tarball)
+      [ "$#" -ge 2 ] || fail "--tarball requires a value"
+      VERIFIED_TARBALL="$2"
+      [[ "$VERIFIED_TARBALL" = /* && -f "$VERIFIED_TARBALL" ]] || fail "--tarball must be an absolute file path"
       shift 2
       ;;
     *)
@@ -88,7 +95,10 @@ NPM_REGISTRY="${NPM_REGISTRY:-https://registry.npmjs.org/}"
   fail "NPM_REGISTRY must be locked to https://registry.npmjs.org/ (got '${NPM_REGISTRY}')"
 
 # Mockable registry view command (tooling tests); real runs use npm.
-VIEW_COMMAND="${NPM_VIEW_COMMAND:-npm view}"
+VIEW_COMMAND="${NPM_VIEW_COMMAND:-bash ${SCRIPT_DIR}/isolated-npm.sh read view}"
+if [ "${PASSPORT_PUBLISH_LOCKED:-}" = "1" ] && [ -n "${NPM_VIEW_COMMAND:-}" ]; then
+  fail "NPM_VIEW_COMMAND is forbidden in the protected publisher"
+fi
 
 # Trusted publishing: authentication comes from the GitHub Actions OIDC
 # exchange (npm >= 11.5.1 with `id-token: write`); an ambient npm token must
@@ -98,9 +108,14 @@ if [ -n "${NODE_AUTH_TOKEN:-}${NPM_TOKEN:-}" ]; then
   fail "NODE_AUTH_TOKEN/NPM_TOKEN must not be set: publication authenticates through npm trusted publishing (OIDC), not a token"
 fi
 
-shopt -s nullglob
-TARBALLS=("${ARTIFACTS_DIR}"/*.tgz)
-shopt -u nullglob
+if [ -n "$VERIFIED_TARBALL" ]; then
+  TARBALLS=("$VERIFIED_TARBALL")
+else
+  [ "${PASSPORT_PUBLISH_LOCKED:-}" != "1" ] || fail "protected publisher requires --tarball"
+  shopt -s nullglob
+  TARBALLS=("${ARTIFACTS_DIR}"/*.tgz)
+  shopt -u nullglob
+fi
 [ "${#TARBALLS[@]}" -gt 0 ] || fail "no packed tarballs found in ${ARTIFACTS_DIR} (run artifacts:pack first)"
 
 VIEW_ERR="$(mktemp)"
@@ -172,7 +187,7 @@ for TARBALL in "${TARBALLS[@]}"; do
   # built and contract-checked) tarball from executing lifecycle scripts at
   # publish time. Invoked exactly once and never retried: a failure is
   # Rejected, and recovery is a re-dispatch starting from a fresh preflight.
-  npm publish "${TARBALL}" \
+  bash "${SCRIPT_DIR}/isolated-npm.sh" publish publish "${TARBALL}" \
     --registry "${NPM_REGISTRY}" \
     --access public \
     --tag "${NPM_TAG}" \
