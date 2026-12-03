@@ -22,7 +22,7 @@
 // its recorded `dist.integrity` equals the packed tarball's `sha512-`
 // integrity, or — when a rebuild is byte-different — when the registry
 // tarball's package contents are identical entry by entry (paths, bytes, and
-// the executable bit; tar header mtime/ownership are ignored). Any other
+// the executable permission bits; tar header mtime/ownership are ignored). Any other
 // difference is a mismatch and fails closed.
 //
 // CLI:
@@ -66,18 +66,27 @@ const readOctal = (block, offset, length) => {
 };
 
 const parsePax = (data) => {
-  const records = {};
-  let rest = data.toString("utf8");
-  while (rest.length > 0) {
-    const space = rest.indexOf(" ");
-    const length = Number(rest.slice(0, space));
-    if (space === -1 || !Number.isInteger(length) || length <= 0) {
+  const records = Object.create(null);
+  let offset = 0;
+  while (offset < data.length) {
+    const space = data.indexOf(0x20, offset);
+    const lengthText = data.subarray(offset, space).toString("ascii");
+    const length = Number(lengthText);
+    const end = offset + length;
+    if (space === -1 || !/^[1-9][0-9]*$/u.test(lengthText) ||
+        !Number.isSafeInteger(length) || end > data.length || end <= space + 2 || data[end - 1] !== 0x0a) {
       throw new Error("malformed pax extended header");
     }
-    const record = rest.slice(space + 1, length - 1);
+    const record = data.subarray(space + 1, end - 1).toString("utf8");
     const equals = record.indexOf("=");
-    records[record.slice(0, equals)] = record.slice(equals + 1);
-    rest = rest.slice(length);
+    if (equals <= 0) throw new Error("malformed pax extended header");
+    const key = record.slice(0, equals);
+    if (!["path", "linkpath", "mtime", "atime", "ctime", "uid", "gid", "uname", "gname"].includes(key)) {
+      throw new Error(`unsupported pax field: ${key}`);
+    }
+    if (Object.hasOwn(records, key)) throw new Error(`duplicate pax field: ${key}`);
+    records[key] = record.slice(equals + 1);
+    offset = end;
   }
   return records;
 };
@@ -85,12 +94,13 @@ const parsePax = (data) => {
 /**
  * The regular-file entries of a gzipped tar archive, keyed by path:
  * `{ type, data, executable, linkname }`. Directory entries and pax/GNU
- * metadata records are folded away; any other entry type is kept (with its
- * type) so that a symlink or device node never compares equal to a file.
+ * metadata records are folded away. Links and special entries fail closed:
+ * their extraction semantics can depend on entry order or the host filesystem.
  */
 export const readTarballEntries = (bytes) => {
   const tar = gunzipSync(bytes);
   const entries = new Map();
+  const seenPaths = new Set();
   let offset = 0;
   let longName = null;
   let pax = {};
@@ -113,11 +123,12 @@ export const readTarballEntries = (bytes) => {
       continue;
     }
     if (type === "x") {
+      if (Object.keys(pax).length > 0) throw new Error("unsupported consecutive pax headers");
       pax = parsePax(data);
       continue;
     }
     if (type === "g") {
-      continue;
+      throw new Error("unsupported global pax header");
     }
     const prefix = readString(header, 345, 155);
     const name = readString(header, 0, 100);
@@ -125,14 +136,21 @@ export const readTarballEntries = (bytes) => {
     const linkname = pax.linkpath ?? readString(header, 157, 100);
     longName = null;
     pax = {};
+    const normalized = path.posix.normalize(entryPath).replace(/^\.\//u, "").replace(/\/+$/u, "");
+    if (seenPaths.has(normalized)) {
+      throw new Error(`duplicate normalized tar path: ${normalized}`);
+    }
+    seenPaths.add(normalized);
     if (type === "5") {
       continue;
     }
-    const normalized = path.posix.normalize(entryPath).replace(/^\.\//u, "");
+    if (type !== "0" && type !== "\0") {
+      throw new Error(`unsupported tar entry type: ${type}`);
+    }
     entries.set(normalized, {
       type: type === "\0" ? "0" : type,
       data: Buffer.from(data),
-      executable: (readOctal(header, 100, 8) & 0o111) !== 0,
+      executable: readOctal(header, 100, 8) & 0o111,
       linkname,
     });
   }
