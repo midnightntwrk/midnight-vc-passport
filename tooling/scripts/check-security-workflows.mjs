@@ -33,6 +33,13 @@ const assertExternalActionPinned = (action, location, violations) => {
   if (typeof action !== "string" || action.startsWith("./")) {
     return;
   }
+  if (action.startsWith("$/")) {
+    const segments = action.slice(2).split("/");
+    if (segments.some((segment) => !/^[A-Za-z0-9._-]+$/u.test(segment) || segment === "." || segment === "..")) {
+      violations.push(`${location} has an invalid self-repository action reference: ${action}`);
+    }
+    return;
+  }
   if (action.startsWith("docker://")) {
     if (!/@sha256:[0-9a-f]{64}$/u.test(action)) {
       violations.push(`${location} must pin ${action} to a sha256 image digest`);
@@ -281,7 +288,7 @@ export const assertPublishWorkflow = (workflow, relativePath) => {
   if (!String(evidence?.uses ?? "").startsWith("actions/upload-artifact@") || evidence?.if !== undefined || evidence?.with?.path !== "tooling/artifacts/") violations.push("build must upload the release evidence unconditionally");
   const publication = (jobs.publish?.steps ?? []).find((step) => step.id === "publish");
   if (publication?.env?.VERIFIED_TARBALL !== "${{ steps.artifact.outputs.tarball }}" || publication?.env?.PASSPORT_PUBLISH_LOCKED !== "1" || publication?.env?.RELEASE_NPM_TAG !== "${{ needs.build.outputs.npm_tag }}" || publication.run !== 'bash tooling/scripts/publish-npm-packages.sh --npm-tag "$RELEASE_NPM_TAG" --tarball "$VERIFIED_TARBALL"') violations.push("publication must use the verified tarball in locked mode");
-  if ((jobs.publish?.steps ?? []).some((step) => /pnpm|compact|artifacts:pack/u.test(String(step.run ?? "")) || String(step.uses ?? "").startsWith("./"))) violations.push("publisher must not run repository build code");
+  if ((jobs.publish?.steps ?? []).some((step) => /pnpm|compact|artifacts:pack/u.test(String(step.run ?? "")) || /^(\.\/|\$\/)/u.test(String(step.uses ?? "")))) violations.push("publisher must not run repository build code");
 
   // No npm token anywhere: trusted publishing authenticates through the
   // OIDC exchange only, and no secret may override it.

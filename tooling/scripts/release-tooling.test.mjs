@@ -1768,6 +1768,10 @@ test("publish workflow guard: the real workflow satisfies the dedicated assertio
     readFileSync(path.join(REPO_ROOT, ".github/workflows/publish.yml"), "utf8"),
   );
   assert.deepEqual(assertPublishWorkflow(workflow, ".github/workflows/publish.yml"), []);
+  for (const name of ["build", "verify"]) {
+    const setup = workflow.jobs[name].steps.find((step) => step.name === "Set up Node.js, pnpm, and Compact");
+    assert.equal(setup.uses, "$/.github/actions/setup-node-pnpm");
+  }
 });
 
 test("publish workflow guard: mutated workflows fail (push trigger, widened or narrowed permissions, foreign registry, missing gate, missing CLI floor)", () => {
@@ -1914,6 +1918,11 @@ test("publish workflow guard: mutated workflows fail (push trigger, widened or n
     ),
   );
   assert.deepEqual(externalActionPinningViolations(base, "publish.yml"), []);
+  for (const reference of ["$/.github/actions/setup-node-pnpm@main", "$/../action", "$/"]) {
+    const invalid = structuredClone(base);
+    invalid.jobs.build.steps.push({ uses: reference });
+    assert.ok(externalActionPinningViolations(invalid, "publish.yml").length > 0, reference);
+  }
 });
 
 test("publish workflow guard: artifact handoff and privilege separation cannot be bypassed", () => {
@@ -1933,6 +1942,7 @@ test("publish workflow guard: artifact handoff and privilege separation cannot b
     (w) => { w.jobs.publish.steps.find((step) => step.id === "artifact").if = "${{ false }}"; },
     (w) => { w.jobs.publish.steps[0].with["sparse-checkout"] = "."; },
     (w) => { w.jobs.publish.steps.push({ run: "pnpm run build" }); },
+    (w) => { w.jobs.publish.steps.push({ uses: "$/.github/actions/setup-node-pnpm" }); },
     (w) => { w.jobs.gate.steps[0].if = "${{ false }}"; },
     (w) => { w.jobs.legacy = { permissions: { "id-token": "write", contents: "read" }, steps: [{ run: "bash legacy-publish.sh" }] }; },
     (w) => { w.jobs.legacy = { permissions: {}, environment: "npm-publish-stable", steps: [{ run: "bash legacy-publish.sh" }] }; },
@@ -1956,6 +1966,7 @@ test("release handoff rehearsal uses the uploaded ID and digest without OIDC per
   assert.equal(pack.permissions["id-token"], undefined);
   assert.equal(rehearse.permissions["id-token"], undefined);
   assert.equal(rehearse.needs, "pack");
+  assert.equal(rehearse.steps.find((step) => step.name === "Exercise the self-repository setup action").uses, "$/.github/actions/setup-node-pnpm");
   assert.equal(pack.outputs.artifact_id, "${{ steps.upload.outputs.artifact-id }}");
   assert.equal(pack.outputs.artifact_digest, "${{ steps.upload.outputs.artifact-digest }}");
   const artifact = rehearse.steps.find((step) => step.id === "artifact");
