@@ -37,6 +37,7 @@
 //                             [--timeout <seconds>] [--interval <seconds>]
 //                             [--request-timeout <seconds>] [--artifacts-dir <dir>]
 //                             [--registry <url>] [--view-cmd <cmd>]
+//   PUBLISH_COMPLETED_AT carries the publisher's completion epoch in ms.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -53,6 +54,16 @@ const repoRoot = path.resolve(
 const NPM_PUBLIC_REGISTRY = "https://registry.npmjs.org/";
 const SEMVER = /^\d+\.\d+\.\d+(-[\w.-]+)?$/u;
 const E404 = /\bE404\b/u;
+
+export const resolveStart = (value, now = Date.now()) => {
+  if (value === undefined) return now;
+  if (!/^\d+$/u.test(value)) throw new Error("PUBLISH_COMPLETED_AT must be epoch milliseconds");
+  const start = Number(value);
+  if (!Number.isSafeInteger(start) || start <= 0 || start > now) {
+    throw new Error("PUBLISH_COMPLETED_AT must be a valid past epoch timestamp");
+  }
+  return start;
+};
 
 export const parseWaitArgs = (argv) => {
   const options = {
@@ -204,6 +215,11 @@ export const waitForVisible = async ({
   const target = `${name}@${version}`;
   const deadline = start + timeoutMs;
   for (;;) {
+    if (now() > deadline) {
+      throw new GateFailure(
+        `timed out after ${timeoutMs / 1000}s: ${target} is not Visible (Accepted, propagation timed out)`,
+      );
+    }
     const observation = classifyView(view(target), { name, version });
     const observedAt = now();
     const elapsed = Math.round((observedAt - start) / 1000);
@@ -215,6 +231,12 @@ export const waitForVisible = async ({
       }
       const { doc } = observation;
       const identity = await payload({ integrity: doc.dist.integrity, tarballUrl: doc.dist.tarball });
+      const verifiedAt = now();
+      if (verifiedAt > deadline) {
+        throw new GateFailure(
+          `${target} payload was verified ${Math.round((verifiedAt - start) / 1000)}s after acceptance — after the ${timeoutMs / 1000}s deadline; the evidence arrived too late`,
+        );
+      }
       if (!identity.match) {
         throw new GateFailure(
           `${target} on the registry is not the packed payload: ${identity.differences.join("; ")}`,
@@ -228,7 +250,7 @@ export const waitForVisible = async ({
       }
       if (tags[npmTag] === version) {
         log(
-          `[wait-for-npm-packages] ${target} is Visible after ${elapsed}s: payload ${identity.method === "integrity" ? "integrity" : "content"} matches and dist-tag '${npmTag}' resolves to it`,
+          `[wait-for-npm-packages] ${target} is Visible after ${Math.round((verifiedAt - start) / 1000)}s: payload ${identity.method === "integrity" ? "integrity" : "content"} matches and dist-tag '${npmTag}' resolves to it`,
         );
         return;
       }
@@ -275,9 +297,8 @@ const main = async () => {
   );
   const tarballs = packedTarballs(options.artifactsDir);
   const view = npmViewCommand(options);
-  // One deadline for the whole gate, measured from the step's start (in
-  // practice the moment of acceptance).
-  const start = Date.now();
+  // The publisher passes its completion time across the job boundary.
+  const start = resolveStart(process.env.PUBLISH_COMPLETED_AT);
   for (const name of names) {
     const tarball = tarballs.get(name);
     if (!tarball) {
