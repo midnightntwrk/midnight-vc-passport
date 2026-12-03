@@ -30,6 +30,7 @@ jobs:
             if startswith("/nix/store/") then . else "/nix/store/" + . end')
           test -n "$drv"
           nix build "$drv^*" --no-link -L
+          nix build "$drv^*" --no-link --rebuild -L
       - name: Build the npm artifact
         run: nix build .#npm-artifacts --no-link -L
       - name: Record Linux store file hashes after a failure
