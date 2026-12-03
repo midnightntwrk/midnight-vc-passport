@@ -1381,9 +1381,8 @@ test("wait-for-npm-packages: defaults are the 300s / 30s budget with a bounded r
 });
 
 test("wait-for-npm-packages: validates the publisher completion timestamp", () => {
-  assert.equal(resolveStart(undefined, 1000), 1000);
   assert.equal(resolveStart("900", 1000), 900);
-  for (const value of ["", "-1", "1.5", "1001", "9007199254740992"]) {
+  for (const value of [undefined, "", "-1", "1.5", "1001", "9007199254740992"]) {
     assert.throws(() => resolveStart(value, 1000), /PUBLISH_COMPLETED_AT/u);
   }
 });
@@ -1498,15 +1497,23 @@ test("wait-for-npm-packages: the CLI checks the packed payload through a mocked 
       MOCK_VIEW_TAGS: JSON.stringify({ rc: GATE_VERSION, latest: "0.1.0-rc3" }),
       MOCK_VIEW_INTEGRITY: tarballIntegrity(readFileSync(tarball)),
     };
-    const visible = node([path.join(SCRIPTS, "wait-for-npm-packages.mjs"), ...args], { env });
+    delete env.PUBLISH_COMPLETED_AT;
+    const invoke = (overrides = {}) => node([path.join(SCRIPTS, "wait-for-npm-packages.mjs"), ...args], {
+      env: { ...env, PUBLISH_COMPLETED_AT: String(Date.now()), ...overrides },
+    });
+    const missing = node([path.join(SCRIPTS, "wait-for-npm-packages.mjs"), ...args], { env });
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /PUBLISH_COMPLETED_AT/u);
+
+    const visible = invoke();
     assert.equal(visible.status, 0, visible.stderr);
     assert.match(visible.stdout, /is Visible after/u);
 
-    const absent = node([path.join(SCRIPTS, "wait-for-npm-packages.mjs"), ...args], { env: { ...env, MOCK_VIEW_VERSION: "" } });
+    const absent = invoke({ MOCK_VIEW_VERSION: "" });
     assert.equal(absent.status, 1);
     assert.match(absent.stderr, /timed out/u);
 
-    const broken = node([path.join(SCRIPTS, "wait-for-npm-packages.mjs"), ...args], { env: { ...env, MOCK_VIEW_BROKEN: "1" } });
+    const broken = invoke({ MOCK_VIEW_BROKEN: "1" });
     assert.equal(broken.status, 1);
     assert.match(broken.stderr, /not a recognised E404/u);
   } finally {

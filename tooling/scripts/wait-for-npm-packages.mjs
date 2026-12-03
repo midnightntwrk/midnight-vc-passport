@@ -37,7 +37,7 @@
 //                             [--timeout <seconds>] [--interval <seconds>]
 //                             [--request-timeout <seconds>] [--artifacts-dir <dir>]
 //                             [--registry <url>] [--view-cmd <cmd>]
-//   PUBLISH_COMPLETED_AT carries the publisher's completion epoch in ms.
+//   PUBLISH_COMPLETED_AT is required and carries the publisher's completion epoch in ms.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -56,8 +56,7 @@ const SEMVER = /^\d+\.\d+\.\d+(-[\w.-]+)?$/u;
 const E404 = /\bE404\b/u;
 
 export const resolveStart = (value, now = Date.now()) => {
-  if (value === undefined) return now;
-  if (!/^\d+$/u.test(value)) throw new Error("PUBLISH_COMPLETED_AT must be epoch milliseconds");
+  if (typeof value !== "string" || !/^\d+$/u.test(value)) throw new Error("PUBLISH_COMPLETED_AT must be epoch milliseconds");
   const start = Number(value);
   if (!Number.isSafeInteger(start) || start <= 0 || start > now) {
     throw new Error("PUBLISH_COMPLETED_AT must be a valid past epoch timestamp");
