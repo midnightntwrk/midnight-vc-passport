@@ -11,7 +11,7 @@ name: Publish
 # npmjs is the only distribution channel, and publication is mandatory: a
 # green run means the version is Verified (see CONTEXT.md). The step ids
 # encode the outcome the always-run summary reports:
-#   publish        fails → Rejected (npm publish is invoked once, never retried)
+#   publish job    fails → Publication not verified (registry state uncertain)
 #   converge       fails → Accepted, propagation timed out (300s / 30s gate)
 #   dist-tags      ┐
 #   registry-test  ┘ fails → Visible, verification failed
@@ -54,7 +54,6 @@ on:
 # npm trusted-publishing OIDC identity and the provenance signer.
 permissions:
   contents: read
-  id-token: write
 
 # A publication must never be cancelled mid-flight by a newer dispatch.
 concurrency:
@@ -68,18 +67,39 @@ env:
   PNPM_CONFIG_FUND: "false"
 
 jobs:
-  publish:
-    name: Gate, pack, publish to npmjs, and verify
+  gate:
+    name: Validate publication source
     runs-on: ubuntu-24.04
-    # Human gate + branch allow-list for the trusted-publishing identity.
-    environment: npm-publish-stable
+    permissions: {}
+    steps:
+      - name: Require an allowed dispatch channel and branch
+        env:
+          RELEASE_CHANNEL: ${{ inputs.channel }}
+          SOURCE_REF: ${{ github.ref }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          [[ "$EVENT_NAME" == workflow_dispatch ]]
+          case "$RELEASE_CHANNEL:$SOURCE_REF" in
+            snapshot:refs/heads/develop|rc:refs/heads/develop|rc:refs/heads/main|release:refs/heads/main) ;;
+            *) echo 'invalid release channel or source ref' >&2; exit 1 ;;
+          esac
+
+  build:
+    name: Validate, build, and pack
+    needs: gate
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
     outputs:
       npm_tag: ${{ steps.version.outputs.npm-tag }}
       version: ${{ steps.version.outputs.version }}
-    permissions:
-      contents: read
-      id-token: write # npm trusted-publishing OIDC identity + provenance signer
+      channel: ${{ steps.context.outputs.channel }}
+      branch: ${{ steps.context.outputs.branch }}
+      artifact_id: ${{ steps.evidence.outputs.artifact-id }}
+      artifact_digest: ${{ steps.evidence.outputs.artifact-digest }}
+      checksums_sha256: ${{ steps.checksums.outputs.sha256 }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -103,16 +123,12 @@ jobs:
         run: bash tooling/scripts/release-resolve-context.sh --channel "$RELEASE_CHANNEL" --version "$RELEASE_VERSION" --rc-index "$RELEASE_RC_INDEX"
 
       - name: Set up Node.js, pnpm, and Compact
-        uses: ./.github/actions/setup-node-pnpm
+        # GitHub resolves $/ to this workflow's commit, not a mutable tag.
+        uses: $/.github/actions/setup-node-pnpm # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         with:
           compact-version: ${{ env.COMPACT_COMPILER_VERSION }}
           github-token: ${{ github.token }}
           registry-url: ${{ env.NPM_REGISTRY }}
-
-      - name: Check the npm CLI supports trusted publishing (OIDC path)
-        run: |
-          npm --version
-          node -e 'const v = require("child_process").execSync("npm --version").toString().trim(); const m = /^(\d+)\.(\d+)\.(\d+)/.exec(v); const p = m ? m.slice(1).map(Number) : [0, 0, 0]; const tooOld = p[0] < 11 || (p[0] === 11 && p[1] < 5) || (p[0] === 11 && p[1] === 5 && p[2] < 1); if (!m || tooOld) { throw new Error("npm " + v + " predates trusted-publishing support (needs >= 11.5.1)"); } console.log("npm CLI " + v + " supports trusted publishing");'
 
       - name: Run the repository gate (security checks, lint, typecheck, build, tests, release tooling)
         run: pnpm run all
@@ -149,7 +165,19 @@ jobs:
       - name: Snapshot the npm dist-tags before publishing
         run: node tooling/scripts/npm-release-state.mjs --snapshot --registry "$NPM_REGISTRY"
 
+      - name: Record packed package checksums
+        id: checksums
+        run: |
+          set -euo pipefail
+          cd tooling/artifacts/npm
+          shopt -s nullglob
+          tarballs=(*.tgz)
+          [[ "${#tarballs[@]}" = 1 ]]
+          sha256sum "${tarballs[@]}" > SHA256SUMS
+          echo "sha256=$(sha256sum SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
       - name: Upload the release evidence artifact (90-day retention)
+        id: evidence
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: release-evidence-${{ steps.version.outputs.version }}
@@ -157,69 +185,105 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
-      # Trusted publishing: no NODE_AUTH_TOKEN — npm exchanges the GitHub
-      # OIDC token under id-token: write. Access and the channel's dist-tag
-      # ride on the publish invocation itself; the trusted-publishing identity
-      # cannot mutate dist-tags after the fact, so drift fails the run (see
-      # the runbook's escalation path). An already-present version with the
-      # packed payload and the correct tag is a tokenless idempotent no-op.
-      # Success means Accepted only; visibility is the converge step's job.
-      - name: Publish the tested tarballs to npmjs
+  publish:
+    name: Publish verified artifact to npmjs
+    needs: build
+    runs-on: ubuntu-24.04
+    environment: npm-publish-stable
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout immutable publisher scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            .nvmrc
+            tooling/scripts/download-release-artifact.sh
+            tooling/scripts/release-artifact-handoff.mjs
+            tooling/scripts/publish-npm-packages.sh
+            tooling/scripts/isolated-npm.sh
+            tooling/scripts/run-bounded-command.mjs
+            tooling/scripts/npm-package-identity.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Set up publication Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Download and verify build artifact
+        id: artifact
+        env:
+          ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
+          EXPECTED_ARTIFACT_DIGEST: ${{ needs.build.outputs.artifact_digest }}
+          EXPECTED_CHECKSUMS_SHA256: ${{ needs.build.outputs.checksums_sha256 }}
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash tooling/scripts/download-release-artifact.sh
+
+      - name: Check npm trusted publishing version
+        run: |
+          # npm >= 11.5.1 is required for trusted publishing.
+          version="$(bash tooling/scripts/isolated-npm.sh read --version)"
+          node -e 'const m=/^(\d+)\.(\d+)\.(\d+)$/.exec(process.argv[1]); if (!m || +m[1] < 11 || (+m[1] === 11 && +m[2] < 5) || (+m[1] === 11 && +m[2] === 5 && +m[3] < 1)) process.exit(1); console.log("npm supports trusted publishing");' "$version"
+
+      - name: Publish the verified absolute tarball
         id: publish
         env:
-          RELEASE_NPM_TAG: ${{ steps.version.outputs.npm-tag }}
-        run: bash tooling/scripts/publish-npm-packages.sh --npm-tag "$RELEASE_NPM_TAG"
+          RELEASE_NPM_TAG: ${{ needs.build.outputs.npm_tag }}
+          VERIFIED_TARBALL: ${{ steps.artifact.outputs.tarball }}
+          PASSPORT_PUBLISH_LOCKED: "1"
+        run: bash tooling/scripts/publish-npm-packages.sh --npm-tag "$RELEASE_NPM_TAG" --tarball "$VERIFIED_TARBALL"
 
-      - name: Wait until the version is Visible (bounded convergence gate)
-        id: converge
+      - name: Remove verified staging directory
+        if: always()
         env:
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
-          RELEASE_NPM_TAG: ${{ steps.version.outputs.npm-tag }}
-        run: node tooling/scripts/wait-for-npm-packages.mjs --version "$RELEASE_VERSION" --npm-tag "$RELEASE_NPM_TAG" --registry "$NPM_REGISTRY"
-
-      - name: Verify the npm dist-tags (fail closed on drift)
-        id: dist-tags
-        env:
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
-          RELEASE_NPM_TAG: ${{ steps.version.outputs.npm-tag }}
+          RELEASE_STAGE: ${{ steps.artifact.outputs.stage }}
         run: |
-          ARGS=(--verify --snapshot-file tooling/artifacts/npm-release-state.json --npm-tag "$RELEASE_NPM_TAG" --version "$RELEASE_VERSION" --registry "$NPM_REGISTRY")
-          if [ "$RELEASE_NPM_TAG" != "latest" ]; then
-            ARGS+=(--protect-latest)
+          if [[ -n "$RELEASE_STAGE" && "$RELEASE_STAGE" == "$RUNNER_TEMP"/passport-release.* ]]; then
+            rm -rf -- "$RELEASE_STAGE"
           fi
-          node tooling/scripts/npm-release-state.mjs "${ARGS[@]}"
 
-      - name: Run the registry-mode consumer test
-        id: registry-test
-        env:
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
-        run: node tooling/scripts/test-release-package-consumers.mjs --registry "$NPM_REGISTRY" --version "$RELEASE_VERSION"
-
+  summary:
+    name: Classify publication outcome
+    needs: [build, publish, verify]
+    if: always()
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
       # Classifies the run from the step outcomes (read through env only):
       # the first failing stage decides — see the header comment.
       - name: Write the publication summary
         if: always()
         env:
-          RELEASE_CHANNEL: ${{ steps.context.outputs.channel }}
-          RELEASE_BRANCH: ${{ steps.context.outputs.branch }}
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
-          RELEASE_NPM_TAG: ${{ steps.version.outputs.npm-tag }}
-          PUBLISH_OUTCOME: ${{ steps.publish.outcome }}
-          CONVERGE_OUTCOME: ${{ steps.converge.outcome }}
-          DIST_TAGS_OUTCOME: ${{ steps.dist-tags.outcome }}
-          REGISTRY_TEST_OUTCOME: ${{ steps.registry-test.outcome }}
+          RELEASE_CHANNEL: ${{ needs.build.outputs.channel }}
+          RELEASE_BRANCH: ${{ needs.build.outputs.branch }}
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+          RELEASE_NPM_TAG: ${{ needs.build.outputs.npm_tag }}
+          PUBLISH_OUTCOME: ${{ needs.publish.result }}
+          CONVERGE_OUTCOME: ${{ needs.verify.outputs.converge }}
+          DIST_TAGS_OUTCOME: ${{ needs.verify.outputs.dist_tags }}
+          REGISTRY_TEST_OUTCOME: ${{ needs.verify.outputs.registry_test }}
         run: |
           PACKAGE="@midnightntwrk/midnight-vc-passport"
           if [ "$PUBLISH_OUTCOME" != "success" ]; then
-            OUTCOME="Rejected"
+            OUTCOME="Publication not verified"
             case "$PUBLISH_OUTCOME" in
-              failure) DETAIL="npm publish failed or the registry preflight refused the version; nothing is claimed to exist on the registry" ;;
+              failure) DETAIL="the publisher job failed; npm may already have accepted the package, so inspect the job and registry before retrying" ;;
               cancelled) DETAIL="the publish step was cancelled; its result is uncertain, so inspect the registry" ;;
               *) DETAIL="not attempted: the run stopped before the publish step (${PUBLISH_OUTCOME:-no outcome})" ;;
             esac
+          elif [ -z "$CONVERGE_OUTCOME" ] || [ "$CONVERGE_OUTCOME" = "skipped" ]; then
+            OUTCOME="Accepted, verification not completed"
+            DETAIL="the publish job succeeded, but verification did not reach the convergence step; inspect the verification job and registry"
           elif [ "$CONVERGE_OUTCOME" != "success" ]; then
-            OUTCOME="Accepted, propagation timed out"
-            DETAIL="npm publish reported success, but the version was not Visible within the convergence budget (converge: ${CONVERGE_OUTCOME:-no outcome}); the version may still appear on the registry"
+            OUTCOME="Accepted, convergence failed"
+            DETAIL="the publish job succeeded, but the convergence step failed or was cancelled; inspect the job and registry before retrying"
           elif [ "$DIST_TAGS_OUTCOME" != "success" ] || [ "$REGISTRY_TEST_OUTCOME" != "success" ]; then
             OUTCOME="Visible, verification failed"
             DETAIL="the version is Visible, but downstream verification failed (dist-tags: ${DIST_TAGS_OUTCOME:-no outcome}, registry consumer test: ${REGISTRY_TEST_OUTCOME:-no outcome})"
@@ -247,3 +311,81 @@ jobs:
               echo "- See docs/guides/npmjs-publication.md, \"Retry and rollback\"."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+  verify:
+    name: Verify registry publication without OIDC
+    needs: [build, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      converge: ${{ steps.converge.outcome }}
+      dist_tags: ${{ steps.dist-tags.outcome }}
+      registry_test: ${{ steps.registry-test.outcome }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+
+      - name: Set up Node.js, pnpm, and Compact
+        # GitHub resolves $/ to this workflow's commit, not a mutable tag.
+        uses: $/.github/actions/setup-node-pnpm # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        with:
+          compact-version: ${{ env.COMPACT_COMPILER_VERSION }}
+          github-token: ${{ github.token }}
+          registry-url: ${{ env.NPM_REGISTRY }}
+
+      - name: Download and verify build artifact
+        id: artifact
+        env:
+          ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
+          EXPECTED_ARTIFACT_DIGEST: ${{ needs.build.outputs.artifact_digest }}
+          EXPECTED_CHECKSUMS_SHA256: ${{ needs.build.outputs.checksums_sha256 }}
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash tooling/scripts/download-release-artifact.sh
+
+      - name: Restore verified release evidence
+        env:
+          RELEASE_STAGE: ${{ steps.artifact.outputs.stage }}
+        run: |
+          mkdir -p tooling/artifacts
+          cp -R "$RELEASE_STAGE/evidence/." tooling/artifacts/
+
+      - name: Wait until the version is Visible (bounded convergence gate)
+        id: converge
+        env:
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+          RELEASE_NPM_TAG: ${{ needs.build.outputs.npm_tag }}
+        run: node tooling/scripts/wait-for-npm-packages.mjs --version "$RELEASE_VERSION" --npm-tag "$RELEASE_NPM_TAG" --registry "$NPM_REGISTRY"
+
+      - name: Verify the npm dist-tags (fail closed on drift)
+        id: dist-tags
+        env:
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+          RELEASE_NPM_TAG: ${{ needs.build.outputs.npm_tag }}
+        run: |
+          ARGS=(--verify --snapshot-file tooling/artifacts/npm-release-state.json --npm-tag "$RELEASE_NPM_TAG" --version "$RELEASE_VERSION" --registry "$NPM_REGISTRY")
+          if [ "$RELEASE_NPM_TAG" != "latest" ]; then
+            ARGS+=(--protect-latest)
+          fi
+          node tooling/scripts/npm-release-state.mjs "${ARGS[@]}"
+
+      - name: Run the registry-mode consumer test
+        id: registry-test
+        env:
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+        run: node tooling/scripts/test-release-package-consumers.mjs --registry "$NPM_REGISTRY" --version "$RELEASE_VERSION"
+
+      - name: Remove verified staging directory
+        if: always()
+        env:
+          RELEASE_STAGE: ${{ steps.artifact.outputs.stage }}
+        run: |
+          if [[ -n "$RELEASE_STAGE" && "$RELEASE_STAGE" == "$RUNNER_TEMP"/passport-release.* ]]; then
+            rm -rf -- "$RELEASE_STAGE"
+          fi
