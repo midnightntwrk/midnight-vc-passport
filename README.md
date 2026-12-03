@@ -20,8 +20,8 @@ source-level coupling to the monorepo.
 
 ## Installation
 
-Install the release-candidate line from npmjs (the first stable `0.1.0`
-follows from `main` once the rc line is verified):
+Install the existing release-candidate line from npmjs. The coordinated
+`1.0.0` release remains pending upstream verification and release approval:
 
 ```sh
 npm install @midnightntwrk/midnight-vc-passport@rc
@@ -102,7 +102,7 @@ nix build github:midnightntwrk/midnight-vc-passport#npm-artifacts
 
 The output is a flat directory containing one `.tgz` per publishable
 (non-private) workspace package — currently
-`midnightntwrk-midnight-vc-passport-0.1.0.tgz` —
+`midnightntwrk-midnight-vc-passport-1.0.0.tgz` —
 packed by the same `prepack` pipeline the CI smoke lane exercises (compact
 compile, TypeScript build, artifact copies). Dependencies resolve offline from
 a lockfile-pinned fixed-output fetch; the Compact compiler comes from the

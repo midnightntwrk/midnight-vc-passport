@@ -79,14 +79,21 @@ test("release scope gate requires the new Passport name and an exact new-scope V
   const dir = mkdtempSync(path.join(tmpdir(), "passport-scope-gate-"));
   try {
     const manifest = path.join(dir, "package.json");
-    const check = (name, dependencies) => {
+    const check = (name, dependencies, channel = "rc") => {
       writeFileSync(manifest, JSON.stringify({ name, dependencies }));
-      return node([path.join(SCRIPTS, "check-release-scope.mjs"), manifest]).status;
+      return node([path.join(SCRIPTS, "check-release-scope.mjs"), manifest], {
+        env: { ...process.env, RELEASE_CHANNEL: channel },
+      }).status;
     };
     const newCore = "@midnightntwrk/credential-compact";
     const oldCore = "@midnight-ntwrk/credential-compact";
     assert.equal(check(FAMILY, { [newCore]: "1.0.0-rc3" }), 0);
     assert.equal(check(FAMILY, { [newCore]: "1.0.0" }), 0);
+    assert.equal(check(FAMILY, { [newCore]: "1.0.0" }, "release"), 0);
+    assert.equal(check(FAMILY, { [newCore]: "1.0.0-rc3" }, "snapshot"), 0);
+    assert.notEqual(check(FAMILY, { [newCore]: "1.0.0-rc3" }, "release"), 0);
+    assert.notEqual(check(FAMILY, { [newCore]: "1.0.0" }, ""), 0);
+    assert.notEqual(check(FAMILY, { [newCore]: "1.0.0" }, "nightly"), 0);
     assert.notEqual(check(FAMILY, { [oldCore]: "1.0.0-rc1" }), 0);
     assert.notEqual(check(FAMILY, { [newCore]: "^1.0.0" }), 0);
     assert.notEqual(check(FAMILY, { [newCore]: "1.0.0", [oldCore]: "1.0.0" }), 0);
@@ -326,7 +333,7 @@ test("prepare-release-version: dry-run reports the rc and leaves manifests untou
   ]);
   assert.equal(result.status, 0, result.stderr);
   const payload = jsonStdout(result);
-  assert.equal(payload.version, "0.1.0-rc1");
+  assert.equal(payload.version, "1.0.0-rc1");
   assert.equal(payload.npmTag, "rc");
   assert.equal(payload.stamped, false);
 
@@ -344,7 +351,7 @@ test("prepare-release-version: snapshot dry-run carries the run/sha suffix", () 
   ]);
   assert.equal(result.status, 0, result.stderr);
   const payload = jsonStdout(result);
-  assert.match(payload.version, /^0\.1\.0-snapshot\.\d+\.[0-9a-f]{7}$/u);
+  assert.match(payload.version, /^1\.0\.0-snapshot\.\d+\.[0-9a-f]{7}$/u);
   assert.equal(payload.npmTag, "snapshot");
 });
 
@@ -378,11 +385,22 @@ test("prepare-release-version: stamps only a sandboxed checkout", () => {
     const stampedPackage = JSON.parse(
       readFileSync(path.join(sandbox, FAMILY_PATH, "package.json"), "utf8"),
     );
-    assert.equal(stampedRoot.version, "0.1.0-rc3");
-    assert.equal(stampedPackage.version, "0.1.0-rc3");
+    assert.equal(stampedRoot.version, "1.0.0-rc3");
+    assert.equal(stampedPackage.version, "1.0.0-rc3");
   } finally {
     rmSync(sandbox, { recursive: true, force: true });
   }
+});
+
+test("prepare-release-version: stable 1.0.0 is confirmed, not overridden", () => {
+  const script = path.join(SCRIPTS, "prepare-release-version.mjs");
+  const correct = node([script, "--channel", "release", "--version", "1.0.0", "--dry-run", "--json"]);
+  assert.equal(correct.status, 0, correct.stderr);
+  assert.equal(jsonStdout(correct).version, "1.0.0");
+  assert.equal(jsonStdout(correct).npmTag, "latest");
+  const mismatch = node([script, "--channel", "release", "--version", "0.1.0", "--dry-run"]);
+  assert.notEqual(mismatch.status, 0);
+  assert.match(mismatch.stderr, /disagrees with the manifest base version/u);
 });
 
 // ---------------------------------------------------------------------------
@@ -1836,6 +1854,13 @@ test("publish workflow guard: mutated workflows fail (push trigger, widened or n
   skippedScopeGate.jobs.build.steps.find((step) => step.run === "node tooling/scripts/check-release-scope.mjs").if = "${{ false }}";
   assert.ok(
     assertPublishWorkflow(skippedScopeGate, "publish.yml").some((violation) =>
+      violation.includes("new-scope release gate"),
+    ),
+  );
+  const missingScopeChannel = structuredClone(base);
+  delete missingScopeChannel.jobs.build.steps.find((step) => step.run === "node tooling/scripts/check-release-scope.mjs").env.RELEASE_CHANNEL;
+  assert.ok(
+    assertPublishWorkflow(missingScopeChannel, "publish.yml").some((violation) =>
       violation.includes("new-scope release gate"),
     ),
   );

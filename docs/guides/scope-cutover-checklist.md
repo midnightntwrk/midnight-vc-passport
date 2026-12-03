@@ -1,7 +1,7 @@
 # Passport new-scope release checklist
 
-This is a preparation checklist, not authorization to publish. Passport keeps
-its existing `0.1.x` release line; its version does not track DID's version.
+This is a preparation checklist, not authorization to publish. The coordinated
+stable release target is `1.0.0`; the earlier `0.1.x` releases remain immutable.
 The `@midnightntwrk/midnight-vc-passport@0.1.0-rc7` package is an existing
 prerelease, and its `latest` tag currently points to that prerelease.
 Legacy-scope packages and historical release records remain immutable.
@@ -25,14 +25,15 @@ Legacy-scope packages and historical release records remain immutable.
    environment reviewers and `main`/`develop` deployment restrictions. Keep
    OIDC provenance and release-age controls intact. The prepared workflow
    publishes only the new-scope tarball; it must not publish a legacy package.
-6. For an authorized RC, choose an unused `0.1.x` version, confirm the exact
+6. For an authorized RC, choose an unused `1.0.0-rc<N>` version, confirm the exact
    commit and branch, and verify the registry payload, provenance, RC tag,
    preserved `latest` tag and fresh registry consumer installation. Record
    the evidence and tag the commit only after verification. The first stable
    release additionally waits for stable DID and compatible stable VC.
 
-The scope gate enforces a new-scope exact VC pin but does not prove provenance
-or artifact identity; the independent verification above remains mandatory.
+The scope gate enforces a new-scope exact VC pin and rejects an RC dependency
+for the stable release channel. It does not prove provenance, artifact identity,
+or DID/VC compatibility; the independent verification above remains mandatory.
 
 ## Verify the VC candidate archive
 

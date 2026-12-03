@@ -107,6 +107,8 @@ jobs:
           persist-credentials: false
 
       - name: Require a new-scope VC dependency before publication
+        env:
+          RELEASE_CHANNEL: ${{ inputs.channel }}
         run: node tooling/scripts/check-release-scope.mjs
 
       - name: Resolve publication context (dispatch-only, channel/branch gate)
