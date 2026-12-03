@@ -26,7 +26,11 @@ stdenv.mkDerivation {
 
   outputHashMode = "recursive";
   outputHashAlgo = "sha256";
-  outputHash = "sha256-4uRtwumGY3dToZWf+HU3d9Esp62YaVjc7vGTrXfpAtA=";
+  outputHash =
+    if stdenv.hostPlatform.isDarwin then
+      "sha256-cNbJgXPv1+a9wxYC8FNGfMMpO2Ha6uQrQf93WjU1f18="
+    else
+      "sha256-ekanV5EKAqKgLXS3SAGu9f0DXEcGwAUSOgGQOwnABNo=";
 
   dontUnpack = true;
   dontConfigure = true;
