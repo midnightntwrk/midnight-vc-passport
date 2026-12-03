@@ -1,6 +1,6 @@
 {
   "name": "@midnightntwrk/midnight-vc-passport",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "license": "Apache-2.0",
   "description": "Digital-passport verifiable credential family for Midnight: committed claims, selective disclosure, an age-over-threshold predicate, presentation requests, validation circuits, and the protocol model, published as an installable npm package.",
   "keywords": [
