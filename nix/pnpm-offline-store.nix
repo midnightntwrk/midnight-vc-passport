@@ -69,6 +69,9 @@ stdenv.mkDerivation {
     find "$out/pnpm-store/v10/index" -type f -name '*.json' \
       -exec sed -i 's/"checkedAt":[0-9]*/"checkedAt":0/g' {} +
 
+    # pnpm can leave different empty index buckets depending on execution order.
+    find "$out/pnpm-store" -depth -type d -empty -delete
+
     runHook postBuild
   '';
 }
