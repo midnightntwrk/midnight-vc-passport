@@ -121,7 +121,8 @@ jobs:
         run: bash tooling/scripts/release-resolve-context.sh --channel "$RELEASE_CHANNEL" --version "$RELEASE_VERSION" --rc-index "$RELEASE_RC_INDEX"
 
       - name: Set up Node.js, pnpm, and Compact
-        uses: $/.github/actions/setup-node-pnpm
+        # GitHub resolves $/ to this workflow's commit, not a mutable tag.
+        uses: $/.github/actions/setup-node-pnpm # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         with:
           compact-version: ${{ env.COMPACT_COMPILER_VERSION }}
           github-token: ${{ github.token }}
@@ -329,7 +330,8 @@ jobs:
           ref: ${{ github.sha }}
 
       - name: Set up Node.js, pnpm, and Compact
-        uses: $/.github/actions/setup-node-pnpm
+        # GitHub resolves $/ to this workflow's commit, not a mutable tag.
+        uses: $/.github/actions/setup-node-pnpm # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         with:
           compact-version: ${{ env.COMPACT_COMPILER_VERSION }}
           github-token: ${{ github.token }}

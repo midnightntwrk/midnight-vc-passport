@@ -51,7 +51,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Exercise the self-repository setup action
-        uses: $/.github/actions/setup-node-pnpm
+        # GitHub resolves $/ to this workflow's commit, not a mutable tag.
+        uses: $/.github/actions/setup-node-pnpm # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
         with:
           install: "false"
       - name: Download and verify the actual uploaded artifact
