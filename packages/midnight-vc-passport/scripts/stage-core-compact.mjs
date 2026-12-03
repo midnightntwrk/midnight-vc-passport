@@ -14,7 +14,7 @@
 // limitations under the License.
 
 // Stages the generic VC/VP core compact sources from the installed
-// `@midnight-ntwrk/credential-compact` package into a local include path
+// `@midnightntwrk/credential-compact` package into a local include path
 // (`../core-compact-staging/`, relative to `src/digital-passport-credential.compact`)
 // so the compact compiler can resolve the core `include` without depending on
 // compact 0.31.1's package-include syntax.
@@ -47,7 +47,7 @@ const stagingDir = path.resolve(packageRoot, "core-compact-staging");
 // subpath (which the core exports map does not expose).
 const require = createRequire(path.join(packageRoot, "package.json"));
 const sourceEntry = require.resolve(
-  "@midnight-ntwrk/credential-compact/credentials.compact",
+  "@midnightntwrk/credential-compact/credentials.compact",
 );
 const compactRoot = path.dirname(sourceEntry);
 const sourceTree = path.join(compactRoot, "credentials");

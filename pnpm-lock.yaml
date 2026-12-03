@@ -73,9 +73,9 @@ importers:
       '@midnight-ntwrk/compact-runtime':
         specifier: 0.21.0
         version: 0.21.0
-      '@midnight-ntwrk/credential-compact':
-        specifier: 1.0.0-rc1
-        version: 1.0.0-rc1
+      '@midnightntwrk/credential-compact':
+        specifier: 1.0.0
+        version: 1.0.0
     devDependencies:
       vitest:
         specifier: 4.1.12
@@ -342,8 +342,8 @@ packages:
   '@midnight-ntwrk/compact-runtime@0.21.0':
     resolution: {integrity: sha512-M0tAjLul3nUhdAz8ZLV7BrNGR59Rg2l05pMOBwywPKlyJGqxsVhwB6+mpXXb6hnsgIJlwNQoezqLmaqnFM4S0g==}
 
-  '@midnight-ntwrk/credential-compact@1.0.0-rc1':
-    resolution: {integrity: sha512-u1P2yZGjFuCDUdIZsAV2wKFwZEpIx910odokfnDjHT9cxMOiiaGHkKoaB2mIidwhPdT2zekNiGuVz4AL7XArrQ==}
+  '@midnightntwrk/credential-compact@1.0.0':
+    resolution: {integrity: sha512-mxOTDmRI4Eac1PsdpUjizlInWf1oW8eqy3zRYureYG4qgxfZHqhSOiN8k6VB3KkqwUEdxFSF6eAmO0iJBXAF2Q==}
     engines: {node: '>=24'}
 
   '@midnightntwrk/onchain-runtime-v4@4.0.1':
@@ -2072,7 +2072,7 @@ snapshots:
       '@types/object-inspect': 1.13.0
       object-inspect: 1.13.4
 
-  '@midnight-ntwrk/credential-compact@1.0.0-rc1':
+  '@midnightntwrk/credential-compact@1.0.0':
     dependencies:
       '@midnight-ntwrk/compact-runtime': 0.21.0
 

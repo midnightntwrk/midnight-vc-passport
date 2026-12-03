@@ -1587,7 +1587,7 @@ test("test-release-package-consumers: clean projects mirror the workspace releas
   // package under test (registry mode installs it moments after publishing).
   const policy = releaseAgePolicy();
   assert.ok(Number.isInteger(policy.minimumReleaseAge) && policy.minimumReleaseAge > 0);
-  assert.ok(policy.minimumReleaseAgeExclude.includes("@midnight-ntwrk/credential-compact"));
+  assert.ok(policy.minimumReleaseAgeExclude.includes("@midnightntwrk/credential-compact@1.0.0"));
   assert.ok(policy.minimumReleaseAgeExclude.includes(FAMILY));
 
   // Fail closed without a floor.
