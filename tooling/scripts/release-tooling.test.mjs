@@ -2059,10 +2059,10 @@ test("publish workflow summary: classifies every outcome combination", () => {
   );
 
   const cases = [
-    [["skipped", "skipped", "skipped", "skipped"], "Rejected", /not attempted/u],
-    [["", "", "", ""], "Rejected", /not attempted/u],
-    [["failure", "skipped", "skipped", "skipped"], "Rejected", /npm publish failed/u],
-    [["cancelled", "skipped", "skipped", "skipped"], "Rejected", /inspect the registry/u],
+    [["skipped", "skipped", "skipped", "skipped"], "Publication not verified", /not attempted/u],
+    [["", "", "", ""], "Publication not verified", /not attempted/u],
+    [["failure", "skipped", "skipped", "skipped"], "Publication not verified", /may already have accepted/u],
+    [["cancelled", "skipped", "skipped", "skipped"], "Publication not verified", /inspect the registry/u],
     [["success", "", "", ""], "Accepted, verification not completed", /did not reach the convergence step/u],
     [["success", "skipped", "skipped", "skipped"], "Accepted, verification not completed", /did not reach the convergence step/u],
     [["success", "failure", "skipped", "skipped"], "Accepted, convergence failed", /inspect the job and registry/u],

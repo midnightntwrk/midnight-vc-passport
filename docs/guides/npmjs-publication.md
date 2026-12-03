@@ -190,7 +190,7 @@ nothing is best-effort. The step ids map onto the run summary's outcome:
 
 | First failing step | Summary outcome | Meaning |
 | ------------------ | --------------- | ------- |
-| `publish` (or an earlier step) | **Rejected** | `npm publish` failed or the preflight refused the version, or the run stopped before publishing ("not attempted"). Nothing is claimed to exist on the registry. |
+| publisher job (or an earlier step) | **Publication not verified** | The job failed, was cancelled, or was not attempted. A failure after npm accepted the package is possible; inspect the job and registry before retrying. |
 | verification setup | **Accepted, verification not completed** | The publish job succeeded, but verification did not reach convergence. Inspect the registry and verification job. |
 | `converge` | **Accepted, convergence failed** | The convergence step failed or was cancelled. Inspect its log and the registry; do not assume the version is absent. |
 | `dist-tags` or `registry-test` | **Visible, verification failed** | The version is served with the packed payload, but the dist-tag check or the clean registry install failed. |
@@ -290,11 +290,12 @@ publisher requires the existing version's payload and requested tag to match
 the packed release before treating it as a no-op. Investigate any mismatch and
 involve `@midnightntwrk/mn-sre` if the release evidence is uncertain.
 
-- **Rejected:** if the registry has no such version, fix the cause (for a
+- **Publication not verified:** if the registry has no such version, fix the cause (for a
   403/404 at the publish step, re-check the four Trusted Publisher mapping
   fields) and re-dispatch with the same inputs. If the version does exist
   (e.g. after a cancelled publish step), treat it as Accepted.
-- **Accepted, propagation timed out:** wait a few minutes, confirm with
+- **Accepted, verification not completed** or **Accepted, convergence failed**:
+  inspect the failing job, wait if appropriate, confirm with
   `npm view` that the version and its dist-tag are served, then re-dispatch
   with the **same inputs**. Re-dispatching a Visible version is a no-op that
   completes verification (convergence, dist-tags, registry consumer test).

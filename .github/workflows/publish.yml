@@ -11,7 +11,7 @@ name: Publish
 # npmjs is the only distribution channel, and publication is mandatory: a
 # green run means the version is Verified (see CONTEXT.md). The step ids
 # encode the outcome the always-run summary reports:
-#   publish        fails → Rejected (npm publish is invoked once, never retried)
+#   publish job    fails → Publication not verified (registry state uncertain)
 #   converge       fails → Accepted, propagation timed out (300s / 30s gate)
 #   dist-tags      ┐
 #   registry-test  ┘ fails → Visible, verification failed
@@ -269,9 +269,9 @@ jobs:
         run: |
           PACKAGE="@midnightntwrk/midnight-vc-passport"
           if [ "$PUBLISH_OUTCOME" != "success" ]; then
-            OUTCOME="Rejected"
+            OUTCOME="Publication not verified"
             case "$PUBLISH_OUTCOME" in
-              failure) DETAIL="npm publish failed or the registry preflight refused the version; nothing is claimed to exist on the registry" ;;
+              failure) DETAIL="the publisher job failed; npm may already have accepted the package, so inspect the job and registry before retrying" ;;
               cancelled) DETAIL="the publish step was cancelled; its result is uncertain, so inspect the registry" ;;
               *) DETAIL="not attempted: the run stopped before the publish step (${PUBLISH_OUTCOME:-no outcome})" ;;
             esac
