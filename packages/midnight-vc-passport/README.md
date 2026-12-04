@@ -1,4 +1,4 @@
-# @midnight-ntwrk/midnight-vc-passport
+# @midnightntwrk/midnight-vc-passport
 
 > Maturity: `reference`
 > Package class: `dist`
@@ -20,8 +20,8 @@ Tier:
 
 Dependency direction:
 
-- depends on reusable core packages (`@midnight-ntwrk/compact-runtime@0.16.0` and
-  the published `@midnight-ntwrk/credential-compact` contract layer)
+- depends on reusable core packages (`@midnight-ntwrk/compact-runtime@0.21.0` and
+  the published `@midnightntwrk/credential-compact` contract layer)
 - may be composed by Layer 3 contracts and Layer 4 adapters
 - does not depend on protocol/orchestration packages, demos, or standalone
   integration harnesses
@@ -37,7 +37,7 @@ Surface classification:
 - generated/runtime TypeScript exports are off-chain mirrors only
 - `./testing` is an `Off-chain only` fixture surface for integration tests
 - example:
-  `import { createDigitalPassportFixtureForParticipants } from "@midnight-ntwrk/midnight-vc-passport/testing";`
+  `import { createDigitalPassportFixtureForParticipants } from "@midnightntwrk/midnight-vc-passport/testing";`
 
 ## Purpose
 
@@ -207,20 +207,57 @@ change here must be validated against the core codec.
 
 This repository ships a private `packages/smoke-consumer` workspace and CI lane
 that packs the built tarball, installs it into a clean registry-resolved
-environment, imports every public entry point (`.`, `./codecs`, `./contract`,
-`./testing`), and runs an issuance/presentation fixture round-trip. Because
-`@midnight-ntwrk/credential-compact@0.2.0-rc1` and `@midnight-ntwrk/compact-runtime@0.16.0`
-are published, the isolated project resolves every dependency from the npm
-registry — a genuine registry-resolution proof. That lane is the boundary proof
-that authorizes deletion of the monorepo prototype, and it runs green on every
-push/PR.
+environment, type-checks and imports the root, `./codecs`, `./contract`,
+`./testing` and `./managed/digital-passport-credential/contract/index.js`, and
+runs fresh and fixed rc5 vectors. The isolated consumer resolves the package's
+two dependencies from npm and checks that Passport and core share a runtime
+instance. This test does not authorize removal of the monorepo prototype.
+
+## Ledger 9 migration
+
+The Ledger 9 build pins `credential-compact@1.0.0` and
+`compact-runtime@0.21.0` together. The published `0.1.0-rc5` is the
+pre-upgrade line. A consumer applying a seven-day release-age policy without
+the producer's existing core exemption must wait for that exact core version
+to satisfy its own floor. No exemptions or overrides are required of consumers;
+the producer's lockfile and reviewed exclusions do not propagate.
+
+**Generated API (breaking vs rc5).** All five package entry points remain.
+Contextual `Contract.initialState(...)` and `Contract.circuits.*(...)` now
+return Promises: await them. `pureCircuits.*` remains synchronous.
+`contractReferenceLocations` and its `ContractReferenceLocations` type
+are no longer generated or re-exported. Do not treat the new
+`expectedVk`, `circuitSignatures`, and `declaredInterfaces` exports as
+substitutes for source locations. The managed subpath and the package's
+re-exports expose the same generated module. Release version selection
+must account for these breaking changes; prefer a new pre-1.0 minor RC
+line rather than presenting this as an API-compatible rc5 refresh.
+
+**Persisted off-chain data.** Fixed synthetic credentials, issuer and holder
+proofs, and a presentation/request from the published rc5 archive verify
+with the new pure circuits. The sampled credential and proof
+`compact-value-v1.base64url` (`MCV1`) bytes decode and re-encode identically;
+changed signatures, a mismatched challenge and invalid wire framing reject.
+The family/schema identifiers and explicit holder/no-status profile are
+unchanged. This evidence does not establish compatibility for every stored
+credential or any old on-chain proof, key, deployment, or DID. No blanket
+reissuance follows from the sampled signature tests. If issuer or holder
+verification references change, revalidate the bindings; a credential
+whose signed references must change needs reissuance and affected
+presentations need new holder proofs.
+
+**On-chain composition.** Recompile consuming contracts with Compact 0.36.0,
+regenerate ZKIR and proving/verification keys and plan fresh Ledger 9
+deployments before relying on them. Do not reuse Ledger 8 build artifacts.
+Pure simulated verification is not a chain proof or deployment test; no
+live DID interoperability is claimed.
 
 ## Build and test
 
 This repository is a pnpm + turbo workspace with a Nix flake that pins the
-Compact compiler (**0.31.1**) and the Midnight circuit parameters, both
-sourced from the `MediaNoxLabs/flake-collection` flake input and
-pre-populated for offline compilation.
+Compact compiler (**0.36.0**, official hash-pinned release archive) and supplies
+Midnight circuit parameters from the pinned `MediaNoxLabs/flake-collection`
+input for offline compilation.
 
 ```sh
 # one-time: enter the reproducible dev shell (provides node, pnpm, compact toolchain)
@@ -234,12 +271,12 @@ pnpm build       # compact compile + tsc -b + stage dist
 pnpm test        # vitest run
 
 # or, scoped to this package
-pnpm --filter @midnight-ntwrk/midnight-vc-passport build
-pnpm --filter @midnight-ntwrk/midnight-vc-passport test
+pnpm --filter @midnightntwrk/midnight-vc-passport build
+pnpm --filter @midnightntwrk/midnight-vc-passport test
 ```
 
 The core compact contract is consumed through the published
-`@midnight-ntwrk/credential-compact` package: `scripts/stage-core-compact.mjs`
+`@midnightntwrk/credential-compact` package: `scripts/stage-core-compact.mjs`
 resolves its `./credentials.compact` subpath and stages the compact sources into
 a local include path before `compact compile`, so the family contract has no
 source-level coupling to the monorepo.
@@ -251,7 +288,7 @@ The publishable tarball can be produced two ways, and both run the same
 copies):
 
 ```sh
-pnpm --filter @midnight-ntwrk/midnight-vc-passport pack
+pnpm --filter @midnightntwrk/midnight-vc-passport pack
 nix build .#npm-artifacts   # hermetic: offline deps, pinned toolchain, flake-supplied circuit params
 ```
 
@@ -262,10 +299,30 @@ with the `npm-artifacts-contents` flake check guarding the tarball contents
 (dist output, compact sources, scripts, no managed source maps, version
 consistency).
 
-Historical note: before the first registry publication, releases were
-distributed through versioned GitHub Release download URLs; those releases
-remain downloadable at their pinned URLs, and new installs should use the
-registry path above.
+## Installing from npmjs
+
+Install the existing release-candidate line from npmjs. The coordinated
+`1.0.0` release remains pending upstream verification and release approval:
+
+```sh
+npm install @midnightntwrk/midnight-vc-passport@rc
+# or pin an exact version
+npm install @midnightntwrk/midnight-vc-passport@0.1.0-rc7
+```
+
+Release candidates are served under the `rc` dist-tag. Until the first stable
+release, `latest` currently resolves to `0.1.0-rc7`, a prerelease, so install
+with `@rc` or an exact version to
+get the newest candidate. See the
+[publication runbook](../../docs/guides/npmjs-publication.md) for the release
+train (channels, branch rules, dist-tags, trusted publishing, and rollback).
+
+> **Earlier GitHub Release tarballs:** `0.1.0-rc2`–`0.1.0-rc4` were also
+> attached to GitHub Releases during an interim distribution window; those
+> tarballs stay available at their existing URLs
+> (`https://github.com/midnightntwrk/midnight-vc-passport/releases/download/v<version>/midnight-ntwrk-midnight-vc-passport-<version>.tgz`),
+> but no new versions are attached to GitHub Releases. To upgrade a pinned
+> URL dependency, replace it with the npmjs version above.
 
 ## Related docs
 

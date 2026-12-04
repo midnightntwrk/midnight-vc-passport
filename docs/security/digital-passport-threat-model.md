@@ -10,14 +10,14 @@
 ## 1. System under discussion
 
 The npm package
-`@midnight-ntwrk/midnight-vc-passport`
+`@midnightntwrk/midnight-vc-passport`
 (`packages/midnight-vc-passport/`) implements the
 **digital-passport verifiable-credential family**: five committed identity
 claims, selective disclosure, an age-over-threshold zero-knowledge predicate,
 presentation requests, and the issuance/presentation protocol messages, as
 Compact `pure circuit`s plus off-chain compact-value codecs.
 
-Runtime dependencies: `@midnight-ntwrk/credential-compact` (the generic
+Runtime dependencies: `@midnightntwrk/credential-compact` (the generic
 VC/VP core — envelope types, proof, and validation primitives; its compact
 sources are staged into `core-compact-staging/` at build time) and
 `@midnight-ntwrk/compact-runtime`. The protocol choreography (message

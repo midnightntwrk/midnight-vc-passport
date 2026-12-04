@@ -1,0 +1,54 @@
+name: Nix offline store
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - name: Verify the offline store
+        shell: bash
+        run: |
+          set -euo pipefail
+          drv=$(nix derivation show -r .#npm-artifacts | jq -r '
+            (if has("derivations") then .derivations else . end) | keys[] |
+            select(endswith("-pnpm-offline-store.drv")) |
+            if startswith("/nix/store/") then . else "/nix/store/" + . end')
+          test -n "$drv"
+          nix build "$drv^*" --no-link -L
+          nix build "$drv^*" --no-link --rebuild -L
+      - name: Build the npm artifact
+        run: nix build .#npm-artifacts --no-link -L
+      - name: Record Linux store file hashes after a failure
+        if: failure() && runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          store=$(find /nix/store -maxdepth 1 -type d -name '*-pnpm-offline-store' -print -quit)
+          test -n "$store"
+          cd "$store"
+          find . -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/nix-store-manifest.txt"
+          find . -type l -printf '%p -> %l\n' | sort >> "$RUNNER_TEMP/nix-store-manifest.txt"
+          find . -type d -printf 'dir %p\n' | sort >> "$RUNNER_TEMP/nix-store-manifest.txt"
+          find . -type f -executable -printf 'exec %p\n' | sort >> "$RUNNER_TEMP/nix-store-manifest.txt"
+      - name: Upload Linux store diagnostics
+        if: failure() && runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nix-store-diagnostics
+          path: ${{ runner.temp }}/nix-store-manifest.txt
+          if-no-files-found: error

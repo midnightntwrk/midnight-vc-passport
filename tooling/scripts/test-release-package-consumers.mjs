@@ -15,7 +15,7 @@
 // limitations under the License.
 
 // Clean-consumer installation tests (npm-publication: "Pre-publication gate"
-// and "Post-publication registry verification"). Ported from
+// and "Verified post-publication registry checks"). Ported from
 // midnight-verifiable-credentials; the consumer evidence reuses this
 // repository's existing smoke round-trip
 // (packages/smoke-consumer/scripts/round-trip.mjs) instead of VC's fixture
@@ -30,14 +30,20 @@
 //
 //   registry mode:
 //     node tooling/scripts/test-release-package-consumers.mjs --registry <url> --version <version>
-//     Install the published version — and its transitive dependencies — from
-//     the public registry and run the same round-trip.
+//     Resolve the exact tarball the registry serves for the published version
+//     (`npm view … dist.tarball --prefer-online`), install that URL in a clean
+//     project with a run-private pnpm store and cache (so no metadata cached
+//     before the publication can be consulted) and dependencies resolved from
+//     the public registry, and run the same round-trip. The install is
+//     attempted at most 3 times, 10 seconds apart.
 
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { parse as parseYaml } from "yaml";
 
 import { publishableWorkspaces } from "./workspace-catalog.mjs";
 
@@ -45,26 +51,38 @@ const repoRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "../..",
 );
-const FAMILY = "@midnight-ntwrk/midnight-vc-passport";
-const NETWORK_ID = "@midnight-ntwrk/midnight-js-network-id";
+const FAMILY = "@midnightntwrk/midnight-vc-passport";
+const { packageManager } = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8"));
 
 const SEMVER = /^\d+\.\d+\.\d+(-[\w.-]+)?$/u;
 
-// Test hook: the round-trip runner can be swapped (offline tooling tests
-// exercise the harness against a local HTTP server). Unset in CI,
-// where the real smoke round-trip runs.
-const ROUND_TRIP = process.env.RELEASE_CONSUMER_ROUND_TRIP
-  ?? path.join(repoRoot, "packages/smoke-consumer/scripts/round-trip.mjs");
+const ROUND_TRIP = path.join(repoRoot, "packages/smoke-consumer/scripts/round-trip.mjs");
+
+/** Registry-mode install budget (design D5): 3 attempts, 10 seconds apart. */
+export const REGISTRY_INSTALL_ATTEMPTS = 3;
+export const REGISTRY_INSTALL_DELAY_MS = 10_000;
 
 const fail = (message) => {
   console.error(`[test-release-package-consumers] ${message}`);
   process.exit(1);
 };
 
+// `pnpm run` injects the workspace's own pnpm settings (including
+// `minimumReleaseAge`) into child environments as `npm_config_*` variables,
+// but cannot carry the exclusion list through the environment. Those leaked
+// variables are stripped (they would override the clean project's own
+// policy), and the clean project instead gets the workspace's release-age
+// floor and exclusions mirrored into its own pnpm-workspace.yaml — the same
+// approach as packages/smoke-consumer/scripts/smoke.mjs.
+const consumerEnv = Object.fromEntries(
+  Object.entries(process.env).filter(([key]) => !/release.?age/iu.test(key)),
+);
+
 const run = (cmd, args, options = {}) => {
   const result = spawnSync(cmd, args, {
     stdio: ["ignore", "pipe", "pipe"],
     encoding: "utf8",
+    env: consumerEnv,
     ...options,
   });
   if (result.stdout) {
@@ -111,14 +129,51 @@ export const parseConsumerArgs = (argv) => {
 
 /** Runs the round-trip in a clean project that has the family package installed. */
 const consumerRoundTrip = (isolated, { label }) => {
-  cpSync(ROUND_TRIP, path.join(isolated, "round-trip.mjs"));
+  for (const file of ["round-trip.mjs", "rc5-vector.json", "public-types.mts", "tsconfig.consumer.json"]) {
+    cpSync(path.join(path.dirname(ROUND_TRIP), file), path.join(isolated, file));
+  }
+  console.log(`${label}: checking public declarations (strict, skipLibCheck=false)`);
+  run("node", [path.join(repoRoot, "node_modules/typescript/bin/tsc"), "-p", "tsconfig.consumer.json"], { cwd: isolated });
   console.log(`${label}: running the issuance/presentation/verification round-trip`);
   run("node", ["round-trip.mjs"], { cwd: isolated });
 };
 
-/** Creates the clean consumer project skeleton shared by both modes. */
+/**
+ * The workspace's supply-chain release-age policy (pnpm-workspace.yaml), read
+ * from the file so leaked environment variables cannot shadow it. Fail-closed:
+ * without a floor the consumer test refuses to install anything. The package
+ * under test is always excluded on top of the workspace list: it is our own
+ * package, and registry mode installs it moments after publication.
+ */
+export const releaseAgePolicy = (workspaceFile = path.join(repoRoot, "pnpm-workspace.yaml")) => {
+  const workspace = parseYaml(readFileSync(workspaceFile, "utf8")) ?? {};
+  const { minimumReleaseAge } = workspace;
+  if (!Number.isInteger(minimumReleaseAge) || minimumReleaseAge <= 0) {
+    throw new Error(
+      "the workspace declares no minimumReleaseAge floor; refusing to install without a release-age policy",
+    );
+  }
+  const exclude = [...(workspace.minimumReleaseAgeExclude ?? []), FAMILY];
+  return { minimumReleaseAge, minimumReleaseAgeExclude: [...new Set(exclude)] };
+};
+
+/** Serializes the policy as the clean project's pnpm-workspace.yaml. */
+const renderReleaseAgePolicy = ({ minimumReleaseAge, minimumReleaseAgeExclude }) =>
+  `${[
+    "# Supply-chain policy mirrored from the repository workspace",
+    "# (pnpm-workspace.yaml), plus the package under test.",
+    `minimumReleaseAge: ${minimumReleaseAge}`,
+    "minimumReleaseAgeExclude:",
+    ...minimumReleaseAgeExclude.map((entry) => `  - '${String(entry).replaceAll("'", "''")}'`),
+  ].join("\n")}\n`;
+
+/** Creates the clean consumer project skeleton shared by every mode. */
 const cleanProject = () => {
   const isolated = mkdtempSync(path.join(tmpdir(), "release-consumer-"));
+  writeFileSync(
+    path.join(isolated, "pnpm-workspace.yaml"),
+    renderReleaseAgePolicy(releaseAgePolicy()),
+  );
   writeFileSync(
     path.join(isolated, "package.json"),
     `${JSON.stringify(
@@ -127,7 +182,7 @@ const cleanProject = () => {
         version: "0.0.0",
         private: true,
         type: "module",
-        packageManager: "pnpm@10.34.1",
+        packageManager,
       },
       null,
       2,
@@ -177,10 +232,7 @@ const testTarball = async (tarball) => {
     // the 255-byte filename limit with ERR_PNPM_ENAMETOOLONG.
     const tarballName = path.basename(tarball);
     cpSync(tarball, path.join(isolated, tarballName));
-    // The network-id helper the round-trip uses is a devDependency of the
-    // smoke workspace; install it alongside the tarball so the isolated
-    // project mirrors the smoke lane's resolution.
-    run("pnpm", ["add", `./${tarballName}`, NETWORK_ID], { cwd: isolated });
+    run("pnpm", ["add", `./${tarballName}`], { cwd: isolated });
     if (manifest.name === FAMILY) {
       consumerRoundTrip(isolated, { label: "tarball consumer" });
     } else {
@@ -192,20 +244,103 @@ const testTarball = async (tarball) => {
   }
 };
 
-const testRegistry = (registry, version) => {
+/** Resolves the exact tarball URL the registry serves, bypassing local metadata caches. */
+const resolveTarballUrl = (registry, version) => {
+  const result = run("npm", [
+    "view",
+    `${FAMILY}@${version}`,
+    "dist.tarball",
+    "--json",
+    "--prefer-online",
+    "--registry",
+    registry,
+  ]);
+  let url;
+  try {
+    url = JSON.parse(result.stdout);
+  } catch (error) {
+    throw new Error(`registry metadata for ${FAMILY}@${version} is not valid JSON (${error.message})`);
+  }
+  if (typeof url !== "string" || !/^https:\/\//u.test(url)) {
+    throw new Error(`registry returned no https dist.tarball for ${FAMILY}@${version} (got ${JSON.stringify(url)})`);
+  }
+  return url;
+};
+
+/**
+ * Points the clean project's pnpm at a run-private store and cache, and asks
+ * for fresh registry metadata. Returns the environment the install runs
+ * with: environment config outranks every .npmrc, so no ambient store/cache
+ * setting can re-route the install to a pre-seeded cache.
+ */
+const privatePackageManagerState = (isolated, state) => {
+  const storeDir = path.join(state, "store");
+  const cacheDir = path.join(state, "cache");
+  mkdirSync(storeDir);
+  mkdirSync(cacheDir);
+  writeFileSync(
+    path.join(isolated, ".npmrc"),
+    `store-dir=${storeDir}\ncache-dir=${cacheDir}\nprefer-offline=false\n`,
+  );
+  const env = Object.fromEntries(
+    Object.entries(consumerEnv).filter(([key]) => !/^npm_config_(store_dir|cache_dir|prefer_offline|offline)$/iu.test(key)),
+  );
+  return {
+    storeDir,
+    cacheDir,
+    env: {
+      ...env,
+      npm_config_store_dir: storeDir,
+      npm_config_cache_dir: cacheDir,
+      npm_config_prefer_offline: "false",
+    },
+  };
+};
+
+const pnpmAdd = ({ cwd, env, specs }) => run("pnpm", ["add", ...specs], { cwd, env });
+
+/**
+ * Registry mode. The collaborators are injectable so tooling tests exercise
+ * the retry budget and cache isolation without the network.
+ */
+export const testRegistry = async (
+  registry,
+  version,
+  {
+    resolveUrl = resolveTarballUrl,
+    install = pnpmAdd,
+    roundTrip = (isolated) => consumerRoundTrip(isolated, { label: "registry consumer" }),
+    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    attempts = REGISTRY_INSTALL_ATTEMPTS,
+    delayMs = REGISTRY_INSTALL_DELAY_MS,
+  } = {},
+) => {
   const isolated = cleanProject();
+  const state = mkdtempSync(path.join(tmpdir(), "release-consumer-state-"));
   console.log(`registry consumer: clean project at ${isolated}`);
   try {
-    console.log(`registry consumer: installing ${FAMILY}@${version} from ${registry}`);
-    run(
-      "pnpm",
-      ["add", "--registry", registry, `${FAMILY}@${version}`, NETWORK_ID],
-      { cwd: isolated },
-    );
-    consumerRoundTrip(isolated, { label: "registry consumer" });
+    const tarballUrl = resolveUrl(registry, version);
+    const { env } = privatePackageManagerState(isolated, state);
+    console.log(`registry consumer: installing ${tarballUrl} (${FAMILY}@${version}) with a run-private store and cache`);
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await install({ cwd: isolated, env, specs: [tarballUrl] });
+        break;
+      } catch (error) {
+        if (attempt >= attempts) {
+          throw new Error(`registry install failed after ${attempts} attempt(s): ${error.message}`);
+        }
+        console.error(
+          `registry consumer: install attempt ${attempt}/${attempts} failed (${error.message}); retrying in ${delayMs / 1000}s`,
+        );
+        await sleep(delayMs);
+      }
+    }
+    await roundTrip(isolated);
     console.log(`registry consumer: PASS for ${FAMILY}@${version}`);
   } finally {
     rmSync(isolated, { recursive: true, force: true });
+    rmSync(state, { recursive: true, force: true });
   }
 };
 
@@ -222,7 +357,11 @@ const main = async () => {
   })();
 
   if (options.mode === "registry") {
-    testRegistry(options.registry, options.version);
+    try {
+      await testRegistry(options.registry, options.version);
+    } catch (error) {
+      fail(error.message);
+    }
     return;
   }
 

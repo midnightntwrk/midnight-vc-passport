@@ -1,6 +1,6 @@
 {
-  "name": "@midnight-ntwrk/midnight-vc-passport",
-  "version": "0.1.0",
+  "name": "@midnightntwrk/midnight-vc-passport",
+  "version": "1.0.0",
   "license": "Apache-2.0",
   "description": "Digital-passport verifiable credential family for Midnight: committed claims, selective disclosure, an age-over-threshold predicate, presentation requests, validation circuits, and the protocol model, published as an installable npm package.",
   "keywords": [
@@ -93,11 +93,10 @@
     "all": "pnpm run compact && pnpm run build && pnpm run test:ci"
   },
   "dependencies": {
-    "@midnight-ntwrk/compact-runtime": "0.16.0",
-    "@midnight-ntwrk/credential-compact": "0.2.0-rc1"
+    "@midnight-ntwrk/compact-runtime": "0.21.0",
+    "@midnightntwrk/credential-compact": "1.0.0"
   },
   "devDependencies": {
-    "@midnight-ntwrk/midnight-js-network-id": "4.1.1",
     "vitest": "4.1.12"
   },
   "files": [

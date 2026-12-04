@@ -15,18 +15,21 @@
 // limitations under the License.
 
 // Release tooling test suite (repository-toolchain: "Continuous integration
-// lanes" — release tooling regressions fail CI). Ported and extended from
+// and registry-only publication self-check lanes" — release tooling
+// regressions fail CI). Ported and extended from
 // midnight-verifiable-credentials. Covers version computation, the workspace
-// catalog, publication context rules, the publish-script contract (registry
-// lockdown, provenance flag, tokenless idempotent no-op, fail-closed
-// dist-tag drift), the release
-// package contract over sandboxed tarball fixtures, SBOM generation, and the
-// consumer-test argument validation. Everything runs offline: registry views
-// are mocked and tarballs are fixtures.
+// catalog, publication context rules, payload identity, the publish-script
+// contract (registry lockdown, provenance flag, single publish, payload- and
+// tag-checked idempotent no-op), the release package contract over sandboxed
+// tarball fixtures, dist-tag state, the fake-clock convergence gate, the
+// consumer tests' registry mode, SBOM generation, and the publication
+// workflow guard and outcome summary. Everything runs offline: registry
+// views are mocked, time is faked, and tarballs are fixtures.
 
 import { spawn, spawnSync } from "node:child_process";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { gzipSync, gunzipSync } from "node:zlib";
 import {
   chmodSync,
   cpSync,
@@ -50,14 +53,16 @@ import {
 } from "./prepare-release-version.mjs";
 import { contractViolations } from "./check-release-package-contract.mjs";
 import { catalogViolations, workspaceCatalog } from "./workspace-catalog.mjs";
-import { parseConsumerArgs, readTarballManifest } from "./test-release-package-consumers.mjs";
+import { parseConsumerArgs, readTarballManifest, releaseAgePolicy, testRegistry } from "./test-release-package-consumers.mjs";
+import { downloadTarball, readTarballEntries, tarballIntegrity, verifyPayloadIdentity } from "./npm-package-identity.mjs";
+import { parseWaitArgs, resolveStart, waitForVisible } from "./wait-for-npm-packages.mjs";
 import { packageVerificationCode } from "./generate-release-sbom.mjs";
 import { assertPublishWorkflow, externalActionPinningViolations } from "./check-security-workflows.mjs";
 import { parse as parseYaml } from "yaml";
 
 const SCRIPTS = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPTS, "../..");
-const FAMILY = "@midnight-ntwrk/midnight-vc-passport";
+const FAMILY = "@midnightntwrk/midnight-vc-passport";
 const FAMILY_PATH = "packages/midnight-vc-passport";
 const NPMJS = "https://registry.npmjs.org/";
 
@@ -69,6 +74,34 @@ const bash = (script, args, options = {}) =>
 
 /** Extracts a JSON stdout document from a spawned node script. */
 const jsonStdout = (result) => JSON.parse(result.stdout);
+
+test("release scope gate requires the new Passport name and an exact new-scope VC pin", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "passport-scope-gate-"));
+  try {
+    const manifest = path.join(dir, "package.json");
+    const check = (name, dependencies, channel = "rc") => {
+      writeFileSync(manifest, JSON.stringify({ name, dependencies }));
+      return node([path.join(SCRIPTS, "check-release-scope.mjs"), manifest], {
+        env: { ...process.env, RELEASE_CHANNEL: channel },
+      }).status;
+    };
+    const newCore = "@midnightntwrk/credential-compact";
+    const oldCore = "@midnight-ntwrk/credential-compact";
+    assert.equal(check(FAMILY, { [newCore]: "1.0.0-rc3" }), 0);
+    assert.equal(check(FAMILY, { [newCore]: "1.0.0" }), 0);
+    assert.equal(check(FAMILY, { [newCore]: "1.0.0" }, "release"), 0);
+    assert.equal(check(FAMILY, { [newCore]: "1.0.0-rc3" }, "snapshot"), 0);
+    assert.notEqual(check(FAMILY, { [newCore]: "1.0.0-rc3" }, "release"), 0);
+    assert.notEqual(check(FAMILY, { [newCore]: "1.0.0" }, ""), 0);
+    assert.notEqual(check(FAMILY, { [newCore]: "1.0.0" }, "nightly"), 0);
+    assert.notEqual(check(FAMILY, { [oldCore]: "1.0.0-rc1" }), 0);
+    assert.notEqual(check(FAMILY, { [newCore]: "^1.0.0" }), 0);
+    assert.notEqual(check(FAMILY, { [newCore]: "1.0.0", [oldCore]: "1.0.0" }), 0);
+    assert.notEqual(check("@midnight-ntwrk/midnight-vc-passport", { [newCore]: "1.0.0" }), 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -128,28 +161,45 @@ const makeFixtureTarball = (dir, { name = FAMILY, version = "0.1.0", mutate } = 
   return tarball;
 };
 
-/** A mockable, stateful `npm view`: dist-tag answers read MOCK_TAGS_FILE. */
+/**
+ * A mockable, stateful `npm view`. Exact-version queries (`name@version`)
+ * answer MOCK_VIEW_VERSION — as the full version document (with
+ * `dist-tags`, `dist.integrity` from MOCK_VIEW_INTEGRITY and `dist.tarball`
+ * from MOCK_VIEW_TARBALL) when no field is requested — or a recognised E404
+ * when it is unset. Dist-tag answers read MOCK_TAGS_FILE (or MOCK_VIEW_TAGS).
+ * Every call is appended to MOCK_VIEW_LOG when set.
+ */
 const MOCK_VIEW = (dir) => {
   const script = path.join(dir, "mock-view.mjs");
   writeFileSync(
     script,
     `${[
-      "import { existsSync, readFileSync } from 'node:fs';",
+      "import { appendFileSync, existsSync, readFileSync } from 'node:fs';",
       "const args = process.argv.slice(2);",
+      "if (process.env.MOCK_VIEW_LOG) appendFileSync(process.env.MOCK_VIEW_LOG, args.join(' ') + '\\n');",
       "if (process.env.MOCK_VIEW_MISSING) { console.error('npm error code E404'); process.exit(1); }",
-      "if (process.env.MOCK_VIEW_BROKEN) { console.error('npm error code E500'); process.exit(1); }",,
-      "const target = args[0] ?? ''",
+      "if (process.env.MOCK_VIEW_BROKEN) { console.error('npm error code E500'); process.exit(1); }",
+      "const target = args[0] ?? '';",
       "const field = args.slice(1).find((a) => !a.startsWith('--') && !/^https?:/u.test(a)) ?? '';",
-      "const versionQuery = target.slice(target.lastIndexOf('@') + 1).includes('.');",
+      "const at = target.lastIndexOf('@');",
+      "const versionQuery = at > 0 && target.slice(at + 1).includes('.');",
       "const readTags = () => {",
       "  const file = process.env.MOCK_TAGS_FILE;",
       "  if (file && existsSync(file)) return JSON.parse(readFileSync(file, 'utf8'));",
       "  return JSON.parse(process.env.MOCK_VIEW_TAGS ?? '{}');",
       "};",
-      "if (field === 'version' || versionQuery) {",
+      "if (versionQuery) {",
       "  const v = process.env.MOCK_VIEW_VERSION;",
-      "  if (!v) { console.error('E404 Not Found'); process.exit(1); }",
-      "  console.log(JSON.stringify(v));",
+      "  if (!v) { console.error('npm error code E404'); process.exit(1); }",
+      "  if (field === 'version') { console.log(JSON.stringify(v)); process.exit(0); }",
+      "  if (field) { console.error('unsupported mock query: ' + field); process.exit(1); }",
+      "  console.log(JSON.stringify({",
+      "    name: target.slice(0, at), version: v, 'dist-tags': readTags(),",
+      "    dist: {",
+      "      integrity: process.env.MOCK_VIEW_INTEGRITY ?? 'sha512-unset',",
+      "      tarball: process.env.MOCK_VIEW_TARBALL ?? 'https://registry.npmjs.org/fixture/-/fixture.tgz',",
+      "    },",
+      "  }));",
       "} else if (field.startsWith('dist-tags')) {",
       "  const tags = readTags();",
       "  const key = field.includes('.') ? field.split('.')[1] : null;",
@@ -160,6 +210,66 @@ const MOCK_VIEW = (dir) => {
     ].join("\n")}\n`,
   );
   return script;
+};
+
+/**
+ * Serves `bytes` over plain HTTP on 127.0.0.1 from a sibling process (so
+ * spawnSync'd scripts can reach it). Resolves to `{ url, close }`.
+ */
+const serveBytes = async (dir, bytes, name = "served.tgz") => {
+  const file = path.join(dir, `serve-${name}`);
+  writeFileSync(file, bytes);
+  const server = spawn(
+    process.execPath,
+    [
+      "-e",
+      [
+        "const { createServer } = require('node:http');",
+        "const { readFileSync } = require('node:fs');",
+        "const body = readFileSync(process.argv[1]);",
+        "const server = createServer((req, res) => {",
+        "  if (req.url !== '/' + process.argv[2]) { res.writeHead(404); res.end(); return; }",
+        "  res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': body.length });",
+        "  res.end(body);",
+        "});",
+        "server.listen(0, '127.0.0.1', () => console.log(server.address().port));",
+      ].join("\n"),
+      file,
+      name,
+    ],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  );
+  const port = await new Promise((resolve, reject) => {
+    server.stdout.once("data", (chunk) => resolve(Number(String(chunk).trim())));
+    server.once("exit", (code) => reject(new Error(`test server exited with ${code}`)));
+  });
+  return { url: `http://127.0.0.1:${port}/${name}`, close: () => server.kill() };
+};
+
+/**
+ * Repacks a fixture tarball's contents with different tar header metadata
+ * (mtime, ownership) and gzip level: byte-different, content-identical.
+ */
+const repackWithDifferentMetadata = (tarball, out) => {
+  const staging = mkdtempSync(path.join(tmpdir(), "release-repack-"));
+  try {
+    execFileSync("tar", ["-xzf", tarball, "-C", staging]);
+    execFileSync("tar", [
+      "--mtime=@1000000000",
+      "--owner=4242",
+      "--group=4242",
+      "--numeric-owner",
+      "-cf",
+      path.join(staging, "repacked.tar"),
+      "-C",
+      staging,
+      "package",
+    ]);
+    writeFileSync(out, gzipSync(readFileSync(path.join(staging, "repacked.tar")), { level: 1 }));
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+  return out;
 };
 
 // ---------------------------------------------------------------------------
@@ -223,7 +333,7 @@ test("prepare-release-version: dry-run reports the rc and leaves manifests untou
   ]);
   assert.equal(result.status, 0, result.stderr);
   const payload = jsonStdout(result);
-  assert.equal(payload.version, "0.1.0-rc1");
+  assert.equal(payload.version, "1.0.0-rc1");
   assert.equal(payload.npmTag, "rc");
   assert.equal(payload.stamped, false);
 
@@ -241,7 +351,7 @@ test("prepare-release-version: snapshot dry-run carries the run/sha suffix", () 
   ]);
   assert.equal(result.status, 0, result.stderr);
   const payload = jsonStdout(result);
-  assert.match(payload.version, /^0\.1\.0-snapshot\.\d+\.[0-9a-f]{7}$/u);
+  assert.match(payload.version, /^1\.0\.0-snapshot\.\d+\.[0-9a-f]{7}$/u);
   assert.equal(payload.npmTag, "snapshot");
 });
 
@@ -275,11 +385,22 @@ test("prepare-release-version: stamps only a sandboxed checkout", () => {
     const stampedPackage = JSON.parse(
       readFileSync(path.join(sandbox, FAMILY_PATH, "package.json"), "utf8"),
     );
-    assert.equal(stampedRoot.version, "0.1.0-rc3");
-    assert.equal(stampedPackage.version, "0.1.0-rc3");
+    assert.equal(stampedRoot.version, "1.0.0-rc3");
+    assert.equal(stampedPackage.version, "1.0.0-rc3");
   } finally {
     rmSync(sandbox, { recursive: true, force: true });
   }
+});
+
+test("prepare-release-version: stable 1.0.0 is confirmed, not overridden", () => {
+  const script = path.join(SCRIPTS, "prepare-release-version.mjs");
+  const correct = node([script, "--channel", "release", "--version", "1.0.0", "--dry-run", "--json"]);
+  assert.equal(correct.status, 0, correct.stderr);
+  assert.equal(jsonStdout(correct).version, "1.0.0");
+  assert.equal(jsonStdout(correct).npmTag, "latest");
+  const mismatch = node([script, "--channel", "release", "--version", "0.1.0", "--dry-run"]);
+  assert.notEqual(mismatch.status, 0);
+  assert.match(mismatch.stderr, /disagrees with the manifest base version/u);
 });
 
 // ---------------------------------------------------------------------------
@@ -326,7 +447,7 @@ test("release-resolve-context: dispatch-only enforcement and channel/branch rule
     ["rc from develop", "workflow_dispatch", "refs/heads/develop", ["--channel", "rc", "--rc-index", "1"], 0],
     ["rc from main", "workflow_dispatch", "refs/heads/main", ["--channel", "rc", "--rc-index", "2"], 0],
     ["release from main", "workflow_dispatch", "refs/heads/main", ["--channel", "release"], 0],
-    ["snapshot from develop accepted", "workflow_dispatch", "refs/heads/develop", ["--channel", "snapshot"], 0],
+    ["snapshot from develop", "workflow_dispatch", "refs/heads/develop", ["--channel", "snapshot"], 0],
     ["snapshot from main rejected", "workflow_dispatch", "refs/heads/main", ["--channel", "snapshot"], 1],
     ["release from develop rejected", "workflow_dispatch", "refs/heads/develop", ["--channel", "release"], 1],
     ["rc from feature branch rejected", "workflow_dispatch", "refs/heads/feat/x", ["--channel", "rc"], 1],
@@ -347,23 +468,21 @@ test("release-resolve-context: dispatch-only enforcement and channel/branch rule
   }
 });
 
-test("release-resolve-context: snapshot publications resume with the registry path", () => {
-  // Post-bridge: snapshot is a regular registry channel again (run-number-
-  // stamped version under the `snapshot` dist-tag) and only the generic
-  // branch rule restricts it; no bridge-specific rejection may remain.
-  const accepted = resolveContext(
+test("release-resolve-context: snapshot is available from develop only", () => {
+  const develop = resolveContext(
     { GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF: "refs/heads/develop" },
     ["--channel", "snapshot"],
   );
-  assert.equal(accepted.status, 0, accepted.stderr);
-  assert.doesNotMatch(accepted.stdout + accepted.stderr, /bridge/u);
+  assert.equal(develop.status, 0, develop.stderr);
+  assert.match(develop.stdout, /npm-tag=snapshot/u);
+  assert.doesNotMatch(develop.stdout + develop.stderr, /distribution window/u);
 
-  const wrongBranch = resolveContext(
+  const main = resolveContext(
     { GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF: "refs/heads/main" },
     ["--channel", "snapshot"],
   );
-  assert.equal(wrongBranch.status, 1);
-  assert.match(wrongBranch.stderr, /snapshot publications are only allowed from 'develop'/u);
+  assert.equal(main.status, 1);
+  assert.match(main.stderr, /snapshot publications are only allowed from 'develop'/u);
 });
 
 test("release-resolve-context: emits the publication context", () => {
@@ -392,14 +511,232 @@ test("release-resolve-context: emits the publication context", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Release tag reconciliation (GitHub-Release bridge)
+// Payload identity (npm-package-identity.mjs)
 // ---------------------------------------------------------------------------
+
+test("npm-package-identity: identical integrity matches without a download", async () => {
+  const work = mkdtempSync(path.join(tmpdir(), "identity-integrity-"));
+  try {
+    const tarball = makeFixtureTarball(work);
+    const integrity = tarballIntegrity(readFileSync(tarball));
+    assert.match(integrity, /^sha512-[A-Za-z0-9+/]+=*$/u);
+    let downloads = 0;
+    const result = await verifyPayloadIdentity({
+      tarball,
+      integrity,
+      tarballUrl: "https://registry.npmjs.org/fixture/-/fixture.tgz",
+      download: async () => {
+        downloads += 1;
+        return Buffer.alloc(0);
+      },
+    });
+    assert.deepEqual(result, { match: true, method: "integrity", differences: [] });
+    assert.equal(downloads, 0);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("npm-package-identity: a byte-different, content-identical rebuild matches by content", async () => {
+  const work = mkdtempSync(path.join(tmpdir(), "identity-content-"));
+  try {
+    const local = makeFixtureTarball(work);
+    const remote = readFileSync(repackWithDifferentMetadata(local, path.join(work, "remote.tgz")));
+    assert.notEqual(tarballIntegrity(readFileSync(local)), tarballIntegrity(remote));
+    const result = await verifyPayloadIdentity({
+      tarball: local,
+      integrity: tarballIntegrity(remote),
+      tarballUrl: "https://registry.npmjs.org/fixture/-/fixture.tgz",
+      download: async () => remote,
+    });
+    assert.deepEqual(result, { match: true, method: "content", differences: [] });
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("npm-package-identity: unsupported pax size and global headers fail closed", () => {
+  const work = mkdtempSync(path.join(tmpdir(), "identity-pax-"));
+  try {
+    const tar = gunzipSync(readFileSync(makeFixtureTarball(work)));
+    const paxHeader = Buffer.alloc(512);
+    paxHeader.write("00000000012", 124, "ascii");
+    const paxData = Buffer.alloc(512);
+    paxData.write("10 size=1\n");
+    paxHeader[156] = "x".charCodeAt(0);
+    assert.throws(() => readTarballEntries(gzipSync(Buffer.concat([paxHeader, paxData, tar]))), /unsupported pax field: size/u);
+    paxHeader[156] = "g".charCodeAt(0);
+    assert.throws(() => readTarballEntries(gzipSync(Buffer.concat([paxHeader, paxData, tar]))), /unsupported global pax header/u);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("npm-package-identity: pax record lengths count UTF-8 bytes", () => {
+  const work = mkdtempSync(path.join(tmpdir(), "identity-pax-utf8-"));
+  try {
+    const tar = Buffer.alloc(1024);
+    tar.write("placeholder");
+    tar[156] = "0".charCodeAt(0);
+    const data = Buffer.from("19 path=package/é\n11 mtime=0\n", "utf8");
+    const header = Buffer.alloc(512);
+    header.write(data.length.toString(8).padStart(11, "0"), 124, "ascii");
+    header[156] = "x".charCodeAt(0);
+    const padded = Buffer.alloc(512);
+    data.copy(padded);
+    assert.doesNotThrow(() => readTarballEntries(gzipSync(Buffer.concat([header, padded, tar]))));
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("npm-package-identity: order-dependent link entries fail closed", () => {
+  for (const type of ["1", "2", "3"]) {
+    const tar = Buffer.alloc(1024);
+    tar.write("package/link");
+    tar[156] = type.charCodeAt(0);
+    assert.throws(() => readTarballEntries(gzipSync(tar)), /unsupported tar entry type/u);
+  }
+});
+
+test("npm-package-identity: duplicate normalized archive paths fail closed", async () => {
+  const work = mkdtempSync(path.join(tmpdir(), "identity-duplicate-"));
+  try {
+    const original = makeFixtureTarball(work);
+    const staging = path.join(work, "staging");
+    const raw = path.join(work, "duplicate.tar");
+    mkdirSync(staging);
+    execFileSync("tar", ["-xzf", original, "-C", staging]);
+    execFileSync("tar", ["-cf", raw, "-C", staging, "package"]);
+    execFileSync("tar", ["-rf", raw, "-C", staging, "./package/README.md"]);
+    const duplicate = gzipSync(readFileSync(raw));
+    const clean = readFileSync(original);
+    for (const [local, remote] of [[clean, duplicate], [duplicate, clean]]) {
+      await assert.rejects(
+        verifyPayloadIdentity({
+          tarball: local,
+          integrity: tarballIntegrity(remote),
+          tarballUrl: "https://registry.npmjs.org/fixture/-/fixture.tgz",
+          download: async () => remote,
+        }),
+        /duplicate normalized tar path: package\/README\.md/u,
+      );
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("npm-package-identity: distinct executable permission masks mismatch", async () => {
+  const work = mkdtempSync(path.join(tmpdir(), "identity-exec-mask-"));
+  try {
+    const localDir = path.join(work, "local");
+    const remoteDir = path.join(work, "remote");
+    mkdirSync(localDir);
+    mkdirSync(remoteDir);
+    const local = makeFixtureTarball(localDir, {
+      mutate: (pkg) => chmodSync(path.join(pkg, "scripts", "helper.mjs"), 0o700),
+    });
+    const remote = readFileSync(makeFixtureTarball(remoteDir, {
+      mutate: (pkg) => chmodSync(path.join(pkg, "scripts", "helper.mjs"), 0o711),
+    }));
+    const result = await verifyPayloadIdentity({
+      tarball: local,
+      integrity: tarballIntegrity(remote),
+      tarballUrl: "https://registry.npmjs.org/fixture/-/fixture.tgz",
+      download: async () => remote,
+    });
+    assert.equal(result.match, false);
+    assert.ok(result.differences.some((difference) => difference.includes("executable bit differs")));
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("npm-package-identity: changed content, extra, missing, and mode-changed files mismatch", async () => {
+  const work = mkdtempSync(path.join(tmpdir(), "identity-mismatch-"));
+  try {
+    const local = makeFixtureTarball(work);
+    const variants = [
+      ["content differs", (pkg) => writeFileSync(path.join(pkg, "dist", "index.js"), "export const x = 1;\n")],
+      ["only in the registry tarball", (pkg) => writeFileSync(path.join(pkg, "dist", "extra.js"), "export {};\n")],
+      ["missing from the registry tarball", (pkg) => rmSync(path.join(pkg, "README.md"))],
+      ["executable bit differs", (pkg) => chmodSync(path.join(pkg, "scripts", "helper.mjs"), 0o755)],
+    ];
+    for (const [expected, mutate] of variants) {
+      const variantDir = mkdtempSync(path.join(work, "variant-"));
+      const remote = readFileSync(makeFixtureTarball(variantDir, { mutate }));
+      const result = await verifyPayloadIdentity({
+        tarball: local,
+        integrity: tarballIntegrity(remote),
+        tarballUrl: "https://registry.npmjs.org/fixture/-/fixture.tgz",
+        download: async () => remote,
+      });
+      assert.equal(result.match, false, expected);
+      assert.equal(result.method, "content");
+      assert.ok(result.differences.some((difference) => difference.includes(expected)), `${expected}: ${result.differences}`);
+    }
+    // A downloaded tarball that does not even match the registry's recorded
+    // integrity is an error, never a comparison.
+    await assert.rejects(
+      verifyPayloadIdentity({
+        tarball: local,
+        integrity: "sha512-AAAA",
+        tarballUrl: "https://registry.npmjs.org/fixture/-/fixture.tgz",
+        download: async () => readFileSync(local),
+      }),
+      /does not match the registry's recorded integrity/u,
+    );
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("npm-package-identity: downloads are bounded in size and time, and locked to the registry", async () => {
+  const url = "https://registry.npmjs.org/fixture/-/fixture.tgz";
+  const streamed = (chunks) =>
+    new Response(new ReadableStream({
+      start(controller) {
+        for (const chunk of chunks) {
+          controller.enqueue(chunk);
+        }
+        controller.close();
+      },
+    }));
+  await assert.rejects(
+    downloadTarball(url, { maxBytes: 8, fetchImpl: async () => streamed([new Uint8Array(6), new Uint8Array(6)]) }),
+    /exceeds the 8-byte download limit/u,
+  );
+  await assert.rejects(
+    downloadTarball(url, {
+      maxBytes: 8,
+      fetchImpl: async () => new Response("x", { headers: { "content-length": "999" } }),
+    }),
+    /exceeds the 8-byte download limit/u,
+  );
+  await assert.rejects(
+    downloadTarball(url, {
+      timeoutMs: 20,
+      fetchImpl: (_url, { signal }) =>
+        new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason))),
+    }),
+    /download failed/u,
+  );
+  await assert.rejects(
+    downloadTarball(url, { fetchImpl: async () => new Response("gone", { status: 404 }) }),
+    /HTTP 404/u,
+  );
+  await assert.rejects(downloadTarball("https://evil.example/fixture.tgz"), /must be served by https:\/\/registry\.npmjs\.org/u);
+  await assert.rejects(downloadTarball("http://registry.npmjs.org/fixture.tgz"), /must be served by/u);
+  const ok = await downloadTarball(url, { fetchImpl: async () => streamed([new Uint8Array([1, 2]), new Uint8Array([3])]) });
+  assert.deepEqual([...ok], [1, 2, 3]);
+});
 
 // ---------------------------------------------------------------------------
 // Publish-script contract
 // ---------------------------------------------------------------------------
 
-test("publish-script contract: registry lockdown, provenance, public access, tag, tokenless no-op, fail-closed drift", () => {
+test("publish-script contract: registry lockdown, provenance, public access, tag, single publish, payload-checked no-op", () => {
   const script = readFileSync(path.join(SCRIPTS, "publish-npm-packages.sh"), "utf8");
 
   // Registry lockdown: the script hard-fails on any other registry.
@@ -412,18 +749,21 @@ test("publish-script contract: registry lockdown, provenance, public access, tag
   assert.match(script, /--tag "\$\{NPM_TAG\}"/u);
   assert.match(script, /--ignore-scripts/u);
 
-  // Tokenless idempotent no-op for an already-published version.
+  // Tokenless idempotent no-op, gated on payload identity.
   assert.match(script, /tokenless no-op/u);
+  assert.match(script, /npm-package-identity\.mjs/u);
   // Dist-tag drift fails closed (trusted publishing cannot mutate dist-tags);
   // no dist-tag command exists in the script at all.
   assert.match(script, /cannot repair dist-tags/u);
   assert.doesNotMatch(script, /npm dist-tag|DIST_TAG_COMMAND/u);
-  // Tarball-then-version verification after publish.
-  assert.match(script, /post-publish verification/u);
+  // The publisher never polls: the convergence gate is the only wait.
+  assert.doesNotMatch(script, /NPM_VIEW_RETRIES|NPM_VIEW_INTERVAL|view_json_until|sleep /u);
+  assert.equal(script.match(/^\s*bash "\$\{SCRIPT_DIR\}\/isolated-npm\.sh" publish publish /gmu)?.length, 1, "exactly one isolated npm publish invocation");
   // Trusted publishing: an ambient npm token must be refused, never required.
   assert.match(script, /NODE_AUTH_TOKEN\/NPM_TOKEN must not be set/u);
   assert.doesNotMatch(script, /NODE_AUTH_TOKEN is not set/u);
 });
+
 test("publish-script: refuses non-npmjs registries, bad tags, and ambient npm tokens", () => {
   const work = mkdtempSync(path.join(tmpdir(), "publish-contract-"));
   try {
@@ -455,88 +795,26 @@ test("publish-script: refuses non-npmjs registries, bad tags, and ambient npm to
   }
 });
 
-test("publish-script: tokenless no-op and fail-closed drift under a mocked registry view", () => {
-  const work = mkdtempSync(path.join(tmpdir(), "publish-noop-"));
-  try {
-    makeFixtureTarball(work, { version: "9.9.9" });
-    const mockView = MOCK_VIEW(work);
-    const tagsFile = path.join(work, "tags.json");
-    writeFileSync(tagsFile, JSON.stringify({ latest: "9.8.0", rc: "9.9.9" }));
-
-    const common = {
-      ...process.env,
-      NPM_VIEW_COMMAND: `node ${mockView}`,
-      MOCK_VIEW_VERSION: "9.9.9",
-      MOCK_TAGS_FILE: tagsFile,
-    };
-
-    // A pure no-op: version published, tag already correct — and no token in
-    // the environment anywhere.
-    const noop = bash(
-      path.join(SCRIPTS, "publish-npm-packages.sh"),
-      ["--npm-tag", "rc", "--artifacts-dir", work],
-      { env: common },
-    );
-    assert.equal(noop.status, 0, noop.stdout + noop.stderr);
-    assert.match(noop.stdout, /tokenless no-op/u);
-    assert.doesNotMatch(noop.stdout, /npm publish/u);
-
-    // The version is already published but the `rc` dist-tag has drifted to
-    // an older release: the run must fail closed (trusted publishing cannot
-    // mutate dist-tags) instead of repairing.
-    writeFileSync(tagsFile, JSON.stringify({ latest: "9.8.0", rc: "9.9.0" }));
-    const drifted = bash(
-      path.join(SCRIPTS, "publish-npm-packages.sh"),
-      ["--npm-tag", "rc", "--artifacts-dir", work],
-      { env: common },
-    );
-    assert.equal(drifted.status, 1, drifted.stdout + drifted.stderr);
-    assert.match(drifted.stderr, /already published but dist-tag 'rc' resolves to '9\.9\.0'/u);
-    assert.match(drifted.stderr, /cannot repair dist-tags/u);
-    assert.doesNotMatch(drifted.stderr + drifted.stdout, /dist-tag add/u);
-  } finally {
-    rmSync(work, { recursive: true, force: true });
-  }
-});
-
 /**
- * Builds an `npm` PATH shim for exercising the real publish path of
- * publish-npm-packages.sh without touching the network: `publish` calls are
- * recorded, `view` calls are served by a lagging mock whose version queries
- * E404 for the first `versionLag` calls before resolving to `version`.
+ * A publish sandbox: a fixture tarball, the mocked `npm view`, and an `npm`
+ * PATH shim that records `publish` calls (failing them when
+ * MOCK_PUBLISH_FAIL is set) so the real publish path runs offline.
  */
-const makeLaggingNpm = (dir, { version, versionLag }) => {
-  const binDir = path.join(dir, "bin");
-  mkdirSync(binDir, { recursive: true });
-  const pollsFile = path.join(dir, "version-polls");
-  const publishLog = path.join(dir, "publish.log");
-  const tagsFile = path.join(dir, "tags.json");
-  writeFileSync(pollsFile, "0");
+const makePublishSandbox = (prefix) => {
+  const work = mkdtempSync(path.join(tmpdir(), prefix));
+  const artifacts = path.join(work, "artifacts");
+  mkdirSync(artifacts);
+  const tarball = makeFixtureTarball(artifacts, { version: "9.9.9" });
+  const mockView = MOCK_VIEW(work);
+  const binDir = path.join(work, "bin");
+  mkdirSync(binDir);
+  const publishLog = path.join(work, "publish.log");
+  const publishFail = path.join(work, "publish-fail");
+  const viewLog = path.join(work, "view.log");
+  const tagsFile = path.join(work, "tags.json");
   writeFileSync(publishLog, "");
+  writeFileSync(viewLog, "");
   writeFileSync(tagsFile, "{}");
-  const lagView = path.join(dir, "lag-view.mjs");
-  writeFileSync(
-    lagView,
-    `${[
-      "import { readFileSync, writeFileSync } from 'node:fs';",
-      "const args = process.argv.slice(2);",
-      "const target = args[0] ?? '';",
-      "const field = args.slice(1).find((a) => !a.startsWith('--') && !/^https?:/u.test(a)) ?? '';",
-      "const versionQuery = target.includes('@') && target.slice(target.lastIndexOf('@') + 1).includes('.');",
-      "if (field === 'version' || versionQuery) {",
-      "  const polls = Number(readFileSync(process.env.MOCK_POLLS_FILE, 'utf8')) + 1;",
-      "  writeFileSync(process.env.MOCK_POLLS_FILE, String(polls));",
-      `  if (polls <= ${versionLag}) { console.error('E404 Not Found'); process.exit(1); }`,
-      `  console.log(JSON.stringify(${JSON.stringify(version)}));`,
-      "} else if (field.startsWith('dist-tags')) {",
-      "  const tags = JSON.parse(readFileSync(process.env.MOCK_TAGS_FILE, 'utf8'));",
-      "  const key = field.split('.')[1];",
-      "  const value = tags[key];",
-      "  if (value === undefined) { console.error('E404 Not Found'); process.exit(1); }",
-      "  console.log(JSON.stringify(value));",
-      "} else { console.error('unsupported mock query: ' + field); process.exit(1); }",
-    ].join("\n")}\n`,
-  );
   const shim = path.join(binDir, "npm");
   writeFileSync(
     shim,
@@ -544,86 +822,144 @@ const makeLaggingNpm = (dir, { version, versionLag }) => {
       "#!/usr/bin/env bash",
       "set -euo pipefail",
       'if [ "${1:-}" = "publish" ]; then',
-      "  printf '%s\\n' \"$*\" >> \"${MOCK_PUBLISH_LOG}\"",
+      `  printf '%s\\n' "$*" >> '${publishLog}'`,
+      `  if [ -f '${publishFail}' ]; then echo "npm error code E403" >&2; exit 1; fi`,
       "  exit 0",
-      'elif [ "${1:-}" = "view" ]; then',
-      '  exec node "${MOCK_LAG_VIEW}" "${@:2}"',
-      "else",
-      '  echo "unsupported npm subcommand: $*" >&2',
-      "  exit 1",
       "fi",
+      'echo "unsupported npm subcommand: $*" >&2',
+      "exit 1",
     ].join("\n")}\n`,
   );
   chmodSync(shim, 0o755);
+  const run = (extra = {}) => {
+    if (extra.MOCK_PUBLISH_FAIL) writeFileSync(publishFail, "1");
+    const oidc = Object.fromEntries(["ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL", "GITHUB_ACTIONS", "GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_REPOSITORY", "GITHUB_REPOSITORY_ID", "GITHUB_REPOSITORY_OWNER_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_RUN_ID", "GITHUB_SERVER_URL", "GITHUB_SHA", "GITHUB_WORKFLOW_REF", "RUNNER_ENVIRONMENT"].map((name) => [name, "fixture"]));
+    return bash(path.join(SCRIPTS, "publish-npm-packages.sh"), ["--npm-tag", "rc", "--artifacts-dir", artifacts], {
+      env: {
+        ...process.env,
+        ...oidc,
+        PATH: `${binDir}:${process.env.PATH}`,
+        NPM_VIEW_COMMAND: `node ${mockView}`,
+        MOCK_VIEW_LOG: viewLog,
+        MOCK_PUBLISH_LOG: publishLog,
+        MOCK_TAGS_FILE: tagsFile,
+        ...extra,
+      },
+    });
+  };
+  const lines = (file) => readFileSync(file, "utf8").split("\n").filter(Boolean);
   return {
-    pollsFile,
-    publishLog,
-    env: (extra = {}) => ({
-      ...process.env,
-      PATH: `${binDir}:${process.env.PATH}`,
-      MOCK_POLLS_FILE: pollsFile,
-      MOCK_PUBLISH_LOG: publishLog,
-      MOCK_LAG_VIEW: lagView,
-      MOCK_TAGS_FILE: tagsFile,
-      ...extra,
-    }),
+    work,
+    tarball,
+    tagsFile,
+    run,
+    publishCalls: () => lines(publishLog),
+    viewCalls: () => lines(viewLog),
+    cleanup: () => rmSync(work, { recursive: true, force: true }),
   };
 };
 
-test("publish-script: post-publish verification retries through registry propagation lag", () => {
-  const work = mkdtempSync(path.join(tmpdir(), "publish-retry-"));
+test("publish-script: an accepted publish exits 0 without polling the registry", () => {
+  const sandbox = makePublishSandbox("publish-accepted-");
   try {
-    makeFixtureTarball(work, { version: "9.9.9" });
-    // Version queries E404 for the first three polls: the pre-publish check
-    // (poll 1) takes the publish path, and post-publish verification must
-    // retry through polls 2–3 before the version becomes visible on poll 4.
-    const mock = makeLaggingNpm(work, { version: "9.9.9", versionLag: 3 });
-    const result = bash(
-      path.join(SCRIPTS, "publish-npm-packages.sh"),
-      ["--npm-tag", "rc", "--artifacts-dir", work],
-      {
-        env: mock.env({ NPM_VIEW_RETRIES: "4", NPM_VIEW_INTERVAL: "0" }),
-      },
-    );
+    // The version is absent before and (still) after the publish: the
+    // publisher must not wait for it — the convergence gate owns that.
+    const result = sandbox.run();
     assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.match(result.stdout, /published and verified/u);
-    assert.match(result.stderr, /polling again/u);
-    assert.match(
-      readFileSync(mock.publishLog, "utf8"),
-      /--tag rc --ignore-scripts --provenance/u,
-      "the tarball must have been published exactly once",
-    );
-    assert.equal(readFileSync(mock.pollsFile, "utf8"), "4");
+    assert.match(result.stdout, /accepted by the registry/u);
+    assert.equal(sandbox.publishCalls().length, 1);
+    assert.match(sandbox.publishCalls()[0], /--access public --tag rc --ignore-scripts --provenance/u);
+    assert.equal(sandbox.viewCalls().length, 1, "only the preflight read may run");
   } finally {
-    rmSync(work, { recursive: true, force: true });
+    sandbox.cleanup();
   }
 });
 
-test("publish-script: post-publish verification fails closed only after the retry budget", () => {
-  const work = mkdtempSync(path.join(tmpdir(), "publish-budget-"));
+test("publish-script: a rejected publish fails after exactly one attempt", () => {
+  const sandbox = makePublishSandbox("publish-rejected-");
   try {
-    makeFixtureTarball(work, { version: "9.9.9" });
-    // The version never becomes visible: verification must poll the full
-    // budget, then fail — while the publish itself did happen (the failure
-    // message must point at propagation, not at publication).
-    const mock = makeLaggingNpm(work, { version: "9.9.9", versionLag: Infinity });
-    const result = bash(
-      path.join(SCRIPTS, "publish-npm-packages.sh"),
-      ["--npm-tag", "rc", "--artifacts-dir", work],
-      {
-        env: mock.env({ NPM_VIEW_RETRIES: "3", NPM_VIEW_INTERVAL: "0" }),
-      },
-    );
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /post-publish verification failed/u);
-    assert.match(result.stderr, /did not become visible/u);
-    assert.match(readFileSync(mock.publishLog, "utf8"), /--tag rc --ignore-scripts --provenance/u);
-    assert.equal(readFileSync(mock.pollsFile, "utf8"), "4");
+    const result = sandbox.run({ MOCK_PUBLISH_FAIL: "1" });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /npm publish was rejected/u);
+    assert.match(result.stderr, /not retried/u);
+    assert.equal(sandbox.publishCalls().length, 1, "npm publish must never be retried");
   } finally {
-    rmSync(work, { recursive: true, force: true });
+    sandbox.cleanup();
   }
 });
 
+test("publish-script: preflight of a present version requires payload identity and the dist-tag", async () => {
+  const sandbox = makePublishSandbox("publish-preflight-");
+  try {
+    const packed = readFileSync(sandbox.tarball);
+    const present = { MOCK_VIEW_VERSION: "9.9.9", MOCK_VIEW_INTEGRITY: tarballIntegrity(packed) };
+
+    // Present + matching payload + matching tag → tokenless no-op.
+    writeFileSync(sandbox.tagsFile, JSON.stringify({ latest: "9.8.0", rc: "9.9.9" }));
+    const noop = sandbox.run(present);
+    assert.equal(noop.status, 0, noop.stdout + noop.stderr);
+    assert.match(noop.stdout, /tokenless no-op/u);
+    assert.match(noop.stdout, /identical integrity/u);
+    assert.equal(sandbox.publishCalls().length, 0);
+
+    // Present + drifted tag → fails closed, no publish, no repair.
+    writeFileSync(sandbox.tagsFile, JSON.stringify({ latest: "9.8.0", rc: "9.9.0" }));
+    const drifted = sandbox.run(present);
+    assert.equal(drifted.status, 1, drifted.stdout + drifted.stderr);
+    assert.match(drifted.stderr, /already published but dist-tag 'rc' resolves to '9\.9\.0'/u);
+    assert.match(drifted.stderr, /cannot repair dist-tags/u);
+    assert.equal(sandbox.publishCalls().length, 0);
+
+    // Present + different payload → fails closed before any publish (the
+    // registry tarball is downloaded and compared by content).
+    writeFileSync(sandbox.tagsFile, JSON.stringify({ latest: "9.8.0", rc: "9.9.9" }));
+    const otherDir = mkdtempSync(path.join(sandbox.work, "other-"));
+    const other = readFileSync(
+      makeFixtureTarball(otherDir, {
+        version: "9.9.9",
+        mutate: (pkg) => writeFileSync(path.join(pkg, "dist", "index.js"), "export const tampered = true;\n"),
+      }),
+    );
+    const server = await serveBytes(sandbox.work, other);
+    try {
+      const different = sandbox.run({
+        MOCK_VIEW_VERSION: "9.9.9",
+        MOCK_VIEW_INTEGRITY: tarballIntegrity(other),
+        MOCK_VIEW_TARBALL: server.url,
+      });
+      assert.equal(different.status, 1, different.stdout + different.stderr);
+      assert.match(different.stderr, /content differs/u);
+      assert.match(different.stderr, /already published with a different payload/u);
+      assert.equal(sandbox.publishCalls().length, 0);
+
+      // … while a byte-different but content-identical rebuild is a no-op.
+      const rebuilt = readFileSync(repackWithDifferentMetadata(sandbox.tarball, path.join(sandbox.work, "rebuilt.tgz")));
+      const rebuiltServer = await serveBytes(sandbox.work, rebuilt, "rebuilt.tgz");
+      try {
+        const identical = sandbox.run({
+          MOCK_VIEW_VERSION: "9.9.9",
+          MOCK_VIEW_INTEGRITY: tarballIntegrity(rebuilt),
+          MOCK_VIEW_TARBALL: rebuiltServer.url,
+        });
+        assert.equal(identical.status, 0, identical.stdout + identical.stderr);
+        assert.match(identical.stdout, /content-identical rebuild/u);
+        assert.equal(sandbox.publishCalls().length, 0);
+      } finally {
+        rebuiltServer.close();
+      }
+    } finally {
+      server.close();
+    }
+
+    // A registry read failure other than E404 fails closed without publishing.
+    const broken = sandbox.run({ MOCK_VIEW_BROKEN: "1" });
+    assert.equal(broken.status, 1, broken.stdout + broken.stderr);
+    assert.match(broken.stderr, /not a recognised E404/u);
+    assert.equal(sandbox.publishCalls().length, 0);
+  } finally {
+    sandbox.cleanup();
+  }
+});
 // ---------------------------------------------------------------------------
 // Release package contract (sandboxed tarball fixtures)
 // ---------------------------------------------------------------------------
@@ -674,7 +1010,7 @@ test("release package contract: emits a deterministic machine-readable report on
     assert.equal(report.version, "0.1.0");
     assert.deepEqual(report.tarballs, [
       {
-        tarball: "midnight-ntwrk-midnight-vc-passport-0.1.0.tgz",
+        tarball: "midnightntwrk-midnight-vc-passport-0.1.0.tgz",
         passed: true,
         violations: [],
       },
@@ -724,7 +1060,7 @@ test("release package contract: emits a deterministic machine-readable report on
 
 test("release package contract: the default report path lands inside tooling/artifacts/", () => {
   // The workflow's evidence-artifact upload globs tooling/artifacts/ and the
-  // GitHub-Release bridge attaches the report as a release asset: the
+  // GitHub-Release window attaches the report as a release asset: the
   // artifacts-dir (release) path must write it there — while an ad-hoc
   // --tarball check stays side-effect-free.
   const source = readFileSync(path.join(SCRIPTS, "check-release-package-contract.mjs"), "utf8");
@@ -940,129 +1276,250 @@ test("npm-release-state: non-E404 registry errors still fail closed", () => {
   }
 });
 
-// ---------------------------------------------------------------------------
-// Registry propagation wait
-// ---------------------------------------------------------------------------
-
-test("wait-for-npm-packages: resolves via a mocked view and times out on absence", () => {
-  const work = mkdtempSync(path.join(tmpdir(), "wait-npm-"));
+test("npm-release-state: an rc keeps 'latest' at the pre-existing prerelease (latest=0.1.0-rc3)", () => {
+  // The real registry state since the first publication: npmjs assigned
+  // 'latest' to the first-ever version (0.1.0-rc3), and it stays there until
+  // the first `release` publication. An rc run must pass while 'latest' is
+  // unchanged and fail the moment it moves.
+  const work = mkdtempSync(path.join(tmpdir(), "release-state-rc3-"));
   try {
     const mockView = MOCK_VIEW(work);
-    const visible = node(
-      [path.join(SCRIPTS, "wait-for-npm-packages.mjs"), "--version", "0.1.0-rc1", "--npm-tag", "rc", "--view-cmd", `node ${mockView}`],
-      { env: { ...process.env, MOCK_VIEW_VERSION: "0.1.0-rc1", MOCK_VIEW_TAGS: '{"rc":"0.1.0-rc1"}' } },
+    const stateFile = path.join(work, "state.json");
+    const tagsFile = path.join(work, "tags.json");
+    const env = { ...process.env, MOCK_TAGS_FILE: tagsFile };
+    writeFileSync(tagsFile, JSON.stringify({ latest: "0.1.0-rc3", rc: "0.1.0-rc4" }));
+    const snapshot = node(
+      [path.join(SCRIPTS, "npm-release-state.mjs"), "--snapshot", "--out", stateFile, "--view-cmd", `node ${mockView}`],
+      { env },
     );
+    assert.equal(snapshot.status, 0, snapshot.stderr);
+
+    const verify = () =>
+      node(
+        [path.join(SCRIPTS, "npm-release-state.mjs"), "--verify", "--snapshot-file", stateFile, "--npm-tag", "rc", "--version", "0.1.0-rc5", "--protect-latest", "--view-cmd", `node ${mockView}`],
+        { env },
+      );
+    writeFileSync(tagsFile, JSON.stringify({ latest: "0.1.0-rc3", rc: "0.1.0-rc5" }));
+    const unchanged = verify();
+    assert.equal(unchanged.status, 0, unchanged.stderr);
+
+    writeFileSync(tagsFile, JSON.stringify({ latest: "0.1.0-rc5", rc: "0.1.0-rc5" }));
+    const moved = verify();
+    assert.equal(moved.status, 1);
+    assert.match(moved.stderr, /'latest' moved from 0\.1\.0-rc3 to 0\.1\.0-rc5/u);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Convergence gate (fake clock)
+// ---------------------------------------------------------------------------
+
+const GATE_VERSION = "0.1.0-rc5";
+const E404_READ = { status: 1, stdout: "", stderr: "npm error code E404\nnpm error 404 No match found for version" };
+const presentRead = (tags, overrides = {}) => ({
+  status: 0,
+  stderr: "",
+  stdout: JSON.stringify({
+    name: FAMILY,
+    version: GATE_VERSION,
+    "dist-tags": tags,
+    dist: { integrity: "sha512-packed", tarball: "https://registry.npmjs.org/fixture/-/fixture.tgz" },
+    ...overrides,
+  }),
+});
+
+/**
+ * Runs waitForVisible against a fake clock: `read(t)` answers the registry
+ * read issued at fake time `t` seconds; `latency(t)` (seconds) advances the
+ * clock during that read. Returns the outcome plus the observed sleeps.
+ */
+const runGate = async ({ read, latency = () => 0, payloadLatency = 0, npmTag = "rc", payloadMatch = true }) => {
+  let clock = 0;
+  const sleeps = [];
+  const reads = [];
+  const outcome = await waitForVisible({
+    name: FAMILY,
+    version: GATE_VERSION,
+    npmTag,
+    timeoutMs: 300_000,
+    intervalMs: 30_000,
+    now: () => clock,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+      clock += ms;
+    },
+    view: () => {
+      const t = clock / 1000;
+      reads.push(t);
+      clock += latency(t) * 1000;
+      return read(t);
+    },
+    payload: async () => {
+      clock += payloadLatency * 1000;
+      return payloadMatch
+        ? { match: true, method: "integrity", differences: [] }
+        : { match: false, method: "content", differences: ["package/dist/index.js: content differs"] };
+    },
+    log: () => {},
+  }).then(
+    () => ({ ok: true }),
+    (error) => ({ ok: false, error }),
+  );
+  return { ...outcome, sleeps, reads, elapsed: clock / 1000 };
+};
+
+test("wait-for-npm-packages: defaults are the 300s / 30s budget with a bounded request timeout", () => {
+  const options = parseWaitArgs(["--version", GATE_VERSION, "--npm-tag", "rc"]);
+  assert.equal(options.timeout, 300);
+  assert.equal(options.interval, 30);
+  assert.ok(options.requestTimeout > 0 && options.requestTimeout <= 30);
+  assert.throws(() => parseWaitArgs(["--version", GATE_VERSION]), /--npm-tag is required/u);
+  assert.throws(() => parseWaitArgs(["--version", GATE_VERSION, "--npm-tag", "rc", "--registry", "https://evil.example/"]), /locked/u);
+  assert.throws(() => parseWaitArgs(["--version", GATE_VERSION, "--npm-tag", "rc", "--interval", "0"]), /--interval/u);
+});
+
+test("wait-for-npm-packages: validates the publisher completion timestamp", () => {
+  assert.equal(resolveStart("900", 1000), 900);
+  for (const value of [undefined, "", "-1", "1.5", "1001", "9007199254740992"]) {
+    assert.throws(() => resolveStart(value, 1000), /PUBLISH_COMPLETED_AT/u);
+  }
+});
+
+test("wait-for-npm-packages: payload verification must finish before the deadline", async () => {
+  const run = await runGate({
+    read: (t) => (t >= 270 ? presentRead({ rc: GATE_VERSION, latest: "0.1.0-rc3" }) : E404_READ),
+    latency: (t) => (t >= 270 ? 29 : 0),
+    payloadLatency: 2,
+  });
+  assert.equal(run.ok, false);
+  assert.equal(run.elapsed, 301);
+  assert.match(run.error.message, /payload was verified 301s.*after the 300s deadline/u);
+});
+
+test("wait-for-npm-packages: setup time consumes the publisher's deadline", async () => {
+  let reads = 0;
+  await assert.rejects(waitForVisible({
+    name: FAMILY, version: GATE_VERSION, npmTag: "rc", timeoutMs: 300_000,
+    intervalMs: 30_000, start: 1000, now: () => 301_001,
+    view: () => { reads += 1; return E404_READ; },
+    payload: async () => ({ match: true }), log: () => {},
+  }), /timed out after 300s/u);
+  assert.equal(reads, 0);
+});
+
+test("wait-for-npm-packages: visible at 240s succeeds", async () => {
+  const run = await runGate({ read: (t) => (t >= 240 ? presentRead({ rc: GATE_VERSION, latest: "0.1.0-rc3" }) : E404_READ) });
+  assert.equal(run.ok, true, run.error?.message);
+  assert.equal(run.elapsed, 240);
+  assert.equal(run.sleeps.length, 8);
+  assert.ok(run.sleeps.every((ms) => ms === 30_000));
+});
+
+test("wait-for-npm-packages: a lagging dist-tag that converges succeeds", async () => {
+  const run = await runGate({
+    read: (t) => {
+      if (t < 60) return E404_READ;
+      return presentRead({ rc: t < 150 ? "0.1.0-rc4" : GATE_VERSION, latest: "0.1.0-rc3" });
+    },
+  });
+  assert.equal(run.ok, true, run.error?.message);
+  assert.equal(run.elapsed, 150);
+});
+
+test("wait-for-npm-packages: still absent at 300s times out", async () => {
+  const run = await runGate({ read: () => E404_READ });
+  assert.equal(run.ok, false);
+  assert.match(run.error.message, /timed out after 300s/u);
+  assert.match(run.error.message, /Accepted, propagation timed out/u);
+  assert.equal(run.reads.at(-1), 300, "the last read happens at the deadline");
+  assert.equal(run.sleeps.reduce((sum, ms) => sum + ms, 0), 300_000, "no sleeping past the deadline");
+});
+
+test("wait-for-npm-packages: evidence observed at 301s fails as late", async () => {
+  // The read issued at the deadline takes one second and only then sees the
+  // version: evidence after the deadline fails rather than passing.
+  const run = await runGate({
+    read: (t) => (t >= 300 ? presentRead({ rc: GATE_VERSION, latest: "0.1.0-rc3" }) : E404_READ),
+    latency: (t) => (t >= 300 ? 1 : 0),
+  });
+  assert.equal(run.ok, false);
+  assert.equal(run.elapsed, 301);
+  assert.match(run.error.message, /301s after acceptance — after the 300s deadline/u);
+});
+
+test("wait-for-npm-packages: unexpected registry answers fail immediately without sleeping", async () => {
+  const cases = [
+    ["non-E404 error", { status: 1, stdout: "", stderr: "npm error code E500 Internal Server Error" }, /not a recognised E404/u],
+    ["request timeout", { error: new Error("spawnSync npm ETIMEDOUT"), status: null }, /ETIMEDOUT/u],
+    ["malformed JSON", { status: 0, stdout: "<html>not json</html>", stderr: "" }, /not valid JSON/u],
+    ["missing integrity", presentRead({ rc: GATE_VERSION }, { dist: { tarball: "https://registry.npmjs.org/x.tgz" } }), /dist\.integrity/u],
+    ["missing tarball", presentRead({ rc: GATE_VERSION }, { dist: { integrity: "sha512-packed" } }), /dist\.tarball/u],
+    ["wrong version", presentRead({ rc: GATE_VERSION }, { version: "0.1.0-rc4" }), /malformed: version/u],
+    ["missing dist-tags", presentRead(undefined), /missing dist-tags/u],
+  ];
+  for (const [label, answer, expected] of cases) {
+    const run = await runGate({ read: () => answer });
+    assert.equal(run.ok, false, label);
+    assert.match(run.error.message, expected, label);
+    assert.equal(run.sleeps.length, 0, `${label}: no sleeps`);
+  }
+});
+
+test("wait-for-npm-packages: an rc owning 'latest' or a payload mismatch fails immediately", async () => {
+  const latest = await runGate({ read: () => presentRead({ rc: GATE_VERSION, latest: GATE_VERSION }) });
+  assert.equal(latest.ok, false);
+  assert.match(latest.error.message, /must never own 'latest'/u);
+  assert.equal(latest.sleeps.length, 0);
+
+  // A release publication legitimately owns 'latest'.
+  const release = await runGate({ npmTag: "latest", read: () => presentRead({ latest: GATE_VERSION }) });
+  assert.equal(release.ok, true, release.error?.message);
+
+  const mismatch = await runGate({ payloadMatch: false, read: () => presentRead({ rc: GATE_VERSION, latest: "0.1.0-rc3" }) });
+  assert.equal(mismatch.ok, false);
+  assert.match(mismatch.error.message, /not the packed payload/u);
+  assert.equal(mismatch.sleeps.length, 0);
+});
+
+test("wait-for-npm-packages: the CLI checks the packed payload through a mocked view", () => {
+  const work = mkdtempSync(path.join(tmpdir(), "wait-cli-"));
+  try {
+    const artifacts = path.join(work, "artifacts");
+    mkdirSync(artifacts);
+    const tarball = makeFixtureTarball(artifacts, { version: GATE_VERSION });
+    const mockView = MOCK_VIEW(work);
+    const args = ["--version", GATE_VERSION, "--npm-tag", "rc", "--artifacts-dir", artifacts, "--timeout", "1", "--interval", "1", "--view-cmd", `node ${mockView}`];
+    const env = {
+      ...process.env,
+      MOCK_VIEW_VERSION: GATE_VERSION,
+      MOCK_VIEW_TAGS: JSON.stringify({ rc: GATE_VERSION, latest: "0.1.0-rc3" }),
+      MOCK_VIEW_INTEGRITY: tarballIntegrity(readFileSync(tarball)),
+    };
+    delete env.PUBLISH_COMPLETED_AT;
+    const invoke = (overrides = {}) => node([path.join(SCRIPTS, "wait-for-npm-packages.mjs"), ...args], {
+      env: { ...env, PUBLISH_COMPLETED_AT: String(Date.now()), ...overrides },
+    });
+    const missing = node([path.join(SCRIPTS, "wait-for-npm-packages.mjs"), ...args], { env });
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /PUBLISH_COMPLETED_AT/u);
+
+    const visible = invoke();
     assert.equal(visible.status, 0, visible.stderr);
-    assert.match(visible.stdout, /dist-tag 'rc'/u);
+    assert.match(visible.stdout, /is Visible after/u);
 
-    const missingTag = node(
-      [path.join(SCRIPTS, "wait-for-npm-packages.mjs"), "--version", "0.1.0-rc1", "--npm-tag", "rc", "--timeout", "1", "--interval", "1", "--view-cmd", `node ${mockView}`],
-      { env: { ...process.env, MOCK_VIEW_VERSION: "0.1.0-rc1", MOCK_VIEW_TAGS: "{}" } },
-    );
-    assert.equal(missingTag.status, 1);
-    assert.match(missingTag.stderr, /timed out/u);
-
-    const absent = node(
-      [
-        path.join(SCRIPTS, "wait-for-npm-packages.mjs"),
-        "--version",
-        "0.1.0-rc1",
-        "--npm-tag",
-        "rc",
-        "--timeout",
-        "1",
-        "--interval",
-        "1",
-        "--view-cmd",
-        `node ${mockView}`,
-      ],
-      { env: { ...process.env, MOCK_VIEW_VERSION: "" } },
-    );
+    const absent = invoke({ MOCK_VIEW_VERSION: "" });
     assert.equal(absent.status, 1);
     assert.match(absent.stderr, /timed out/u);
 
-    const unlocked = node(
-      [path.join(SCRIPTS, "wait-for-npm-packages.mjs"), "--version", "0.1.0-rc1", "--npm-tag", "rc", "--registry", "https://evil.example/", "--view-cmd", `node ${mockView}`],
-      { env: { ...process.env, MOCK_VIEW_VERSION: "0.1.0-rc1" } },
-    );
-    assert.equal(unlocked.status, 1);
-
-    const untagged = node(
-      [path.join(SCRIPTS, "wait-for-npm-packages.mjs"), "--version", "0.1.0-rc1", "--view-cmd", `node ${mockView}`],
-      { env: { ...process.env, MOCK_VIEW_VERSION: "0.1.0-rc1" } },
-    );
-    assert.equal(untagged.status, 1);
-    assert.match(untagged.stderr, /--npm-tag is required/u);
+    const broken = invoke({ MOCK_VIEW_BROKEN: "1" });
+    assert.equal(broken.status, 1);
+    assert.match(broken.stderr, /not a recognised E404/u);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
 });
-
-test("wait-for-npm-packages: waits for the dist-tag to catch up with the version", () => {
-  const work = mkdtempSync(path.join(tmpdir(), "wait-tag-"));
-  try {
-    const tagsFile = path.join(work, "tags.json");
-    const pollsFile = path.join(work, "polls");
-    writeFileSync(tagsFile, JSON.stringify({ rc: "0.0.9" }));
-    writeFileSync(pollsFile, "0");
-    // The version becomes visible at poll 2, but the dist-tag write only
-    // propagates at poll 3: the waiter must keep polling both, since the
-    // very next workflow step gates on the dist-tag.
-    const mockView = path.join(work, "mock-view.mjs");
-    writeFileSync(
-      mockView,
-      `${[
-        "import { readFileSync, writeFileSync } from 'node:fs';",
-        "const args = process.argv.slice(2);",
-        "const target = args[0] ?? '';",
-        "const field = args.slice(1).find((a) => !a.startsWith('--') && !/^https?:/u.test(a)) ?? '';",
-        "const versionQuery = target.includes('@') && target.slice(target.lastIndexOf('@') + 1).includes('.');",
-        "if (field === 'version' || versionQuery) {",
-        "  const polls = Number(readFileSync(process.env.MOCK_POLLS_FILE, 'utf8')) + 1;",
-        "  writeFileSync(process.env.MOCK_POLLS_FILE, String(polls));",
-        "  if (polls < 2) { console.error('E404 Not Found'); process.exit(1); }",
-        "  if (polls === 3) {",
-        "    const tags = JSON.parse(readFileSync(process.env.MOCK_TAGS_FILE, 'utf8'));",
-        "    tags.rc = '0.1.0-rc1';",
-        "    writeFileSync(process.env.MOCK_TAGS_FILE, JSON.stringify(tags));",
-        "  }",
-        "  console.log(JSON.stringify('0.1.0-rc1'));",
-        "} else if (field.startsWith('dist-tags')) {",
-        "  const tags = JSON.parse(readFileSync(process.env.MOCK_TAGS_FILE, 'utf8'));",
-        "  const key = field.split('.')[1];",
-        "  const value = tags[key];",
-        "  if (value === undefined) { console.error('E404 Not Found'); process.exit(1); }",
-        "  console.log(JSON.stringify(value));",
-        "} else { console.error('unsupported mock query: ' + field); process.exit(1); }",
-      ].join("\n")}\n`,
-    );
-    const result = node(
-      [
-        path.join(SCRIPTS, "wait-for-npm-packages.mjs"),
-        "--version",
-        "0.1.0-rc1",
-        "--npm-tag",
-        "rc",
-        "--timeout",
-        "10",
-        "--interval",
-        "0",
-        "--view-cmd",
-        `node ${mockView}`,
-      ],
-      { env: { ...process.env, MOCK_POLLS_FILE: pollsFile, MOCK_TAGS_FILE: tagsFile } },
-    );
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /dist-tag 'rc'/u);
-    assert.ok(
-      Number(readFileSync(pollsFile, "utf8")) >= 3,
-      "the waiter must keep polling while the dist-tag lags the version",
-    );
-  } finally {
-    rmSync(work, { recursive: true, force: true });
-  }
-});
-
 // ---------------------------------------------------------------------------
 // Consumer test argument validation
 // ---------------------------------------------------------------------------
@@ -1074,6 +1531,115 @@ test("test-release-package-consumers: registry-mode argument validation", () => 
   assert.throws(() => parseConsumerArgs(["--registry", NPMJS, "--version", "not-a-version"]), /semantic version/u);
   assert.deepEqual(parseConsumerArgs(["--registry", NPMJS, "--version", "0.1.0-rc1"]).mode, "registry");
   assert.deepEqual(parseConsumerArgs([]).mode, "tarball");
+});
+
+test("test-release-package-consumers: the release-url mode is gone", () => {
+  assert.throws(() => parseConsumerArgs(["--release-url", "https://example.com/x.tgz"]), /unknown argument --release-url/u);
+  const result = node([path.join(SCRIPTS, "test-release-package-consumers.mjs"), "--release-url", "x"]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /unknown argument --release-url/u);
+});
+
+test("test-release-package-consumers: registry mode installs the exact tarball URL with a run-private store and cache", async () => {
+  const TARBALL_URL = "https://registry.npmjs.org/@midnightntwrk/midnight-vc-passport/-/midnight-vc-passport-0.1.0-rc5.tgz";
+  // A stale, pre-seeded package-manager cache in the ambient locations must
+  // never be the one the install reads.
+  const ambient = mkdtempSync(path.join(tmpdir(), "consumer-stale-cache-"));
+  writeFileSync(path.join(ambient, "stale-metadata.json"), JSON.stringify({ versions: ["0.1.0-rc4"] }));
+  const seen = [];
+  try {
+    await testRegistry(NPMJS, "0.1.0-rc5", {
+      resolveUrl: (registry, version) => {
+        assert.equal(registry, NPMJS);
+        assert.equal(version, "0.1.0-rc5");
+        return TARBALL_URL;
+      },
+      install: async ({ cwd, env, specs }) => {
+        const npmrc = readFileSync(path.join(cwd, ".npmrc"), "utf8");
+        seen.push({ cwd, env, specs, npmrc });
+        for (const dir of [env.npm_config_store_dir, env.npm_config_cache_dir]) {
+          assert.ok(dir && existsSync(dir), "the run-private directory exists during the install");
+          assert.deepEqual(readdirSync(dir), [], "the run-private store/cache starts empty");
+          assert.ok(!dir.startsWith(ambient), "the ambient cache is never used");
+          assert.ok(!dir.startsWith(cwd), "the store/cache lives outside the consumer project");
+        }
+      },
+      roundTrip: () => {},
+      sleep: async () => assert.fail("no retry expected"),
+    });
+    assert.equal(seen.length, 1);
+    const [{ cwd, env, specs, npmrc }] = seen;
+    assert.deepEqual(specs, [TARBALL_URL]);
+    assert.equal(env.npm_config_prefer_offline, "false");
+    assert.ok(npmrc.split("\n").includes(`store-dir=${env.npm_config_store_dir}`), npmrc);
+    assert.ok(npmrc.split("\n").includes(`cache-dir=${env.npm_config_cache_dir}`), npmrc);
+    assert.match(npmrc, /prefer-offline=false/u);
+    // Removed in finally.
+    for (const dir of [cwd, env.npm_config_store_dir, env.npm_config_cache_dir]) {
+      assert.equal(existsSync(dir), false, `${dir} must be removed after the run`);
+    }
+    // The real URL resolution asks the registry for fresh metadata.
+    const source = readFileSync(path.join(SCRIPTS, "test-release-package-consumers.mjs"), "utf8");
+    assert.match(source, /"dist\.tarball",\s*"--json",\s*"--prefer-online"/u);
+  } finally {
+    rmSync(ambient, { recursive: true, force: true });
+  }
+});
+
+test("test-release-package-consumers: registry installs retry up to 3 attempts, 10s apart", async () => {
+  const deps = (failures) => {
+    const state = { installs: 0, sleeps: [], roundTrips: 0 };
+    return {
+      state,
+      options: {
+        resolveUrl: () => "https://registry.npmjs.org/fixture/-/fixture.tgz",
+        install: async () => {
+          state.installs += 1;
+          if (state.installs <= failures) {
+            throw new Error(`ERR_PNPM_FETCH_404 (attempt ${state.installs})`);
+          }
+        },
+        roundTrip: () => {
+          state.roundTrips += 1;
+        },
+        sleep: async (ms) => {
+          state.sleeps.push(ms);
+        },
+      },
+    };
+  };
+
+  const recovered = deps(1);
+  await testRegistry(NPMJS, "0.1.0-rc5", recovered.options);
+  assert.equal(recovered.state.installs, 2);
+  assert.deepEqual(recovered.state.sleeps, [10_000]);
+  assert.equal(recovered.state.roundTrips, 1);
+
+  const exhausted = deps(3);
+  await assert.rejects(testRegistry(NPMJS, "0.1.0-rc5", exhausted.options), /failed after 3 attempt\(s\)/u);
+  assert.equal(exhausted.state.installs, 3);
+  assert.deepEqual(exhausted.state.sleeps, [10_000, 10_000]);
+  assert.equal(exhausted.state.roundTrips, 0);
+});
+test("test-release-package-consumers: clean projects mirror the workspace release-age policy", () => {
+  // The real workspace: floor and first-party exclusion mirrored, plus the
+  // package under test (registry mode installs it moments after publishing).
+  const policy = releaseAgePolicy();
+  assert.ok(Number.isInteger(policy.minimumReleaseAge) && policy.minimumReleaseAge > 0);
+  assert.ok(policy.minimumReleaseAgeExclude.includes("@midnightntwrk/credential-compact@1.0.0"));
+  assert.ok(policy.minimumReleaseAgeExclude.includes(FAMILY));
+
+  // Fail closed without a floor.
+  const work = mkdtempSync(path.join(tmpdir(), "consumer-policy-"));
+  try {
+    const noFloor = path.join(work, "pnpm-workspace.yaml");
+    writeFileSync(noFloor, "packages:\n  - packages/*\n");
+    assert.throws(() => releaseAgePolicy(noFloor), /no minimumReleaseAge floor/u);
+    writeFileSync(noFloor, "minimumReleaseAge: 10080\n");
+    assert.deepEqual(releaseAgePolicy(noFloor).minimumReleaseAgeExclude, [FAMILY]);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
 });
 
 test("test-release-package-consumers: tarball installs use a short relative path (ENAMETOOLONG guard)", () => {
@@ -1259,6 +1825,10 @@ test("publish workflow guard: the real workflow satisfies the dedicated assertio
     readFileSync(path.join(REPO_ROOT, ".github/workflows/publish.yml"), "utf8"),
   );
   assert.deepEqual(assertPublishWorkflow(workflow, ".github/workflows/publish.yml"), []);
+  for (const name of ["build", "verify"]) {
+    const setup = workflow.jobs[name].steps.find((step) => step.name === "Set up Node.js, pnpm, and Compact");
+    assert.equal(setup.uses, "$/.github/actions/setup-node-pnpm");
+  }
 });
 
 test("publish workflow guard: mutated workflows fail (push trigger, widened or narrowed permissions, foreign registry, missing gate, missing CLI floor)", () => {
@@ -1274,44 +1844,63 @@ test("publish workflow guard: mutated workflows fail (push trigger, widened or n
     ),
   );
 
-  // Trusted-publishing permission shape: widened …
-  const widened = structuredClone(base);
-  widened.jobs.publish.permissions = {
-    contents: "write",
-    "id-token": "write",
-  };
-  assert.ok(
-    assertPublishWorkflow(widened, "publish.yml").some((violation) =>
-      violation.includes("exactly contents: read and id-token: write"),
-    ),
-  );
-
-  // … and narrowed (a dropped or downgraded grant must fail just the same).
-  const narrowed = structuredClone(base);
-  narrowed.jobs.publish.permissions = { contents: "read" };
-  assert.ok(
-    assertPublishWorkflow(narrowed, "publish.yml").some((violation) =>
-      violation.includes("exactly contents: read and id-token: write"),
-    ),
-  );
-  const withAttestations = structuredClone(base);
-  withAttestations.jobs.publish.permissions = {
-    contents: "read",
-    "id-token": "write",
-    attestations: "write",
-  };
-  assert.ok(
-    assertPublishWorkflow(withAttestations, "publish.yml").some((violation) =>
-      violation.includes("exactly contents: read and id-token: write"),
-    ),
-  );
+  // Registry-only permission shape, at job and workflow level: widened …
+  const REGISTRY_GRANT = "exactly actions: read, contents: read and id-token: write";
+  const grants = [
+    ["widened", { contents: "read", "id-token": "write", packages: "write" }],
+    ["narrowed", { contents: "read" }],
+    ["contents: write", { contents: "write", "id-token": "write" }],
+    ["window grant", { contents: "write", "id-token": "write", attestations: "write" }],
+  ];
+  for (const [label, permissions] of grants) {
+    const jobLevel = structuredClone(base);
+    jobLevel.jobs.publish.permissions = permissions;
+    assert.ok(
+      assertPublishWorkflow(jobLevel, "publish.yml").some((violation) =>
+        violation.includes(`job publish must grant ${REGISTRY_GRANT}`),
+      ),
+      `job-level ${label} grant must fail`,
+    );
+    if (JSON.stringify(permissions) !== JSON.stringify({ contents: "read" })) {
+      const workflowLevel = structuredClone(base);
+      workflowLevel.permissions = permissions;
+      assert.ok(
+        assertPublishWorkflow(workflowLevel, "publish.yml").some((violation) =>
+          violation.includes("workflow permissions must grant only contents: read"),
+        ),
+        `workflow-level ${label} grant must fail`,
+      );
+    }
+  }
 
   // The trusted-publishing environment gate must never be dropped.
   const environmentless = structuredClone(base);
   delete environmentless.jobs.publish.environment;
   assert.ok(
     assertPublishWorkflow(environmentless, "publish.yml").some((violation) =>
-      violation.includes("environment: npm-release"),
+      violation.includes("environment: npm-publish-stable"),
+    ),
+  );
+
+  const legacyJob = structuredClone(base);
+  legacyJob.jobs.legacy = { ...legacyJob.jobs.publish };
+  assert.ok(
+    assertPublishWorkflow(legacyJob, "publish.yml").some((violation) =>
+      violation.includes("exactly one job"),
+    ),
+  );
+  const skippedScopeGate = structuredClone(base);
+  skippedScopeGate.jobs.build.steps.find((step) => step.run === "node tooling/scripts/check-release-scope.mjs").if = "${{ false }}";
+  assert.ok(
+    assertPublishWorkflow(skippedScopeGate, "publish.yml").some((violation) =>
+      violation.includes("new-scope release gate"),
+    ),
+  );
+  const missingScopeChannel = structuredClone(base);
+  delete missingScopeChannel.jobs.build.steps.find((step) => step.run === "node tooling/scripts/check-release-scope.mjs").env.RELEASE_CHANNEL;
+  assert.ok(
+    assertPublishWorkflow(missingScopeChannel, "publish.yml").some((violation) =>
+      violation.includes("new-scope release gate"),
     ),
   );
 
@@ -1336,7 +1925,7 @@ test("publish workflow guard: mutated workflows fail (push trigger, widened or n
   );
 
   const gateless = structuredClone(base);
-  gateless.jobs.publish.steps = gateless.jobs.publish.steps.filter(
+  gateless.jobs.build.steps = gateless.jobs.build.steps.filter(
     (step) => !String(step.run ?? "").includes("release-resolve-context.sh"),
   );
   assert.ok(
@@ -1369,7 +1958,7 @@ test("publish workflow guard: mutated workflows fail (push trigger, widened or n
   // Template-injection regression: a ${{ }} expansion inside a run: script
   // must fail the guard even when everything else is intact.
   const inlineExpansion = structuredClone(base);
-  const gateStep = inlineExpansion.jobs.publish.steps.find((step) =>
+  const gateStep = inlineExpansion.jobs.build.steps.find((step) =>
     String(step.run ?? "").includes("release-resolve-context.sh"),
   );
   gateStep.run =
@@ -1393,8 +1982,192 @@ test("publish workflow guard: mutated workflows fail (push trigger, widened or n
     ),
   );
   assert.deepEqual(externalActionPinningViolations(base, "publish.yml"), []);
+  for (const reference of ["$/.github/actions/setup-node-pnpm@main", "$/../action", "$/"]) {
+    const invalid = structuredClone(base);
+    invalid.jobs.build.steps.push({ uses: reference });
+    assert.ok(externalActionPinningViolations(invalid, "publish.yml").length > 0, reference);
+  }
 });
 
+test("publish workflow guard: artifact handoff and privilege separation cannot be bypassed", () => {
+  const base = parseYaml(readFileSync(path.join(REPO_ROOT, ".github/workflows/publish.yml"), "utf8"));
+  const mutations = [
+    (w) => { w.jobs.build.permissions["id-token"] = "write"; },
+    (w) => { w.jobs.verify.permissions["id-token"] = "write"; },
+    (w) => { w.jobs.publish.needs = "gate"; },
+    (w) => { w.jobs.build.outputs.artifact_id = "123"; },
+    (w) => { w.jobs.build.outputs.artifact_digest = "unverified"; },
+    (w) => { w.jobs.build.outputs.checksums_sha256 = "unverified"; },
+    (w) => { w.jobs.publish.steps.find((step) => step.id === "artifact").env.ARTIFACT_ID = "123"; },
+    (w) => { w.jobs.publish.steps.find((step) => step.id === "artifact").env.EXPECTED_ARTIFACT_DIGEST = "unverified"; },
+    (w) => { w.jobs.publish.steps.find((step) => step.id === "artifact").env.EXPECTED_CHECKSUMS_SHA256 = "unverified"; },
+    (w) => { w.jobs.publish.steps.find((step) => step.id === "publish").env.VERIFIED_TARBALL = "unverified.tgz"; },
+    (w) => { w.jobs.publish.steps.find((step) => step.id === "publish").run += "; echo unexpected"; },
+    (w) => { delete w.jobs.publish.outputs.completed_at; },
+    (w) => { delete w.jobs.verify.steps.find((step) => step.id === "converge").env.PUBLISH_COMPLETED_AT; },
+    (w) => { w.jobs.publish.steps.find((step) => step.id === "artifact").if = "${{ false }}"; },
+    (w) => { w.jobs.publish.steps[0].with["sparse-checkout"] = "."; },
+    (w) => { w.jobs.publish.steps.push({ run: "pnpm run build" }); },
+    (w) => { w.jobs.publish.steps.push({ uses: "$/.github/actions/setup-node-pnpm" }); },
+    (w) => { w.jobs.gate.steps[0].if = "${{ false }}"; },
+    (w) => { w.jobs.legacy = { permissions: { "id-token": "write", contents: "read" }, steps: [{ run: "bash legacy-publish.sh" }] }; },
+    (w) => { w.jobs.legacy = { permissions: {}, environment: "npm-publish-stable", steps: [{ run: "bash legacy-publish.sh" }] }; },
+    (w) => { w.jobs.legacy = { permissions: "write-all", steps: [{ run: "bash legacy-publish.sh" }] }; },
+    (w) => { w.jobs.legacy = { permissions: {}, environment: { name: "npm-publish-stable" }, steps: [{ run: "bash legacy-publish.sh" }] }; },
+  ];
+  for (const mutate of mutations) {
+    const workflow = structuredClone(base);
+    mutate(workflow);
+    assert.notEqual(assertPublishWorkflow(workflow, "publish.yml").length, 0);
+  }
+  const readOnly = structuredClone(base);
+  readOnly.jobs.audit = { permissions: { contents: "read" }, steps: [{ run: "echo audit" }] };
+  assert.deepEqual(assertPublishWorkflow(readOnly, "publish.yml"), []);
+});
+
+test("release handoff rehearsal uses the uploaded ID and digest without OIDC permission", () => {
+  const workflow = parseYaml(readFileSync(path.join(REPO_ROOT, ".github/workflows/release-handoff-rehearsal.yml"), "utf8"));
+  const pack = workflow.jobs.pack;
+  const rehearse = workflow.jobs.rehearse;
+  assert.equal(pack.permissions["id-token"], undefined);
+  assert.equal(rehearse.permissions["id-token"], undefined);
+  assert.equal(rehearse.needs, "pack");
+  assert.equal(rehearse.steps.find((step) => step.name === "Exercise the self-repository setup action").uses, "$/.github/actions/setup-node-pnpm");
+  assert.equal(pack.outputs.artifact_id, "${{ steps.upload.outputs.artifact-id }}");
+  assert.equal(pack.outputs.artifact_digest, "${{ steps.upload.outputs.artifact-digest }}");
+  const artifact = rehearse.steps.find((step) => step.id === "artifact");
+  assert.equal(artifact.env.ARTIFACT_ID, "${{ needs.pack.outputs.artifact_id }}");
+  assert.equal(artifact.env.EXPECTED_ARTIFACT_DIGEST, "${{ needs.pack.outputs.artifact_digest }}");
+  assert.equal(artifact.env.EXPECTED_CHECKSUMS_SHA256, "${{ needs.pack.outputs.checksums_sha256 }}");
+  assert.equal(artifact.run, "bash tooling/scripts/download-release-artifact.sh");
+  assert.ok(rehearse.steps.some((step) => String(step.run).includes('publish-npm-packages.sh --npm-tag rc --tarball "$VERIFIED_TARBALL"')));
+});
+
+test("publish workflow guard: reintroducing best-effort publication or the GitHub-Release path fails", () => {
+  const base = parseYaml(
+    readFileSync(path.join(REPO_ROOT, ".github/workflows/publish.yml"), "utf8"),
+  );
+  const stepById = (workflow, id) => workflow.jobs[id === "publish" ? "publish" : "verify"].steps.find((step) => step.id === id);
+  for (const id of ["publish", "converge", "dist-tags", "registry-test"]) {
+    assert.ok(stepById(base, id), `the workflow must carry the step id '${id}'`);
+  }
+  const violationsOf = (mutate) => {
+    const mutated = structuredClone(base);
+    mutate(mutated);
+    return assertPublishWorkflow(mutated, "publish.yml");
+  };
+  const fixtures = [
+    ["continue-on-error on publish", (w) => { stepById(w, "publish")["continue-on-error"] = true; }, "must not carry continue-on-error"],
+    ["continue-on-error on converge", (w) => { stepById(w, "converge")["continue-on-error"] = true; }, "must not carry continue-on-error"],
+    ["continue-on-error on registry-test", (w) => { stepById(w, "registry-test")["continue-on-error"] = true; }, "must not carry continue-on-error"],
+    ["guarded converge", (w) => { stepById(w, "converge").if = "steps.publish.outcome == 'success'"; }, "must not be conditioned on steps.publish.outcome"],
+    ["guarded dist-tags", (w) => { stepById(w, "dist-tags").if = "${{ steps.publish.outcome == 'success' }}"; }, "must not be conditioned on steps.publish.outcome"],
+    ["renamed publish id", (w) => { stepById(w, "publish").id = "npm"; }, "must carry id: publish"],
+    ["tag input", (w) => { w.on.workflow_dispatch.inputs.tag = { type: "string", required: true }; }, "must not declare a 'tag' input"],
+    ["inputs.tag reference", (w) => { stepById(w, "publish").env.RELEASE_TAG = "${{ inputs.tag }}"; }, "must not reference inputs.tag"],
+    [
+      "attestation step",
+      (w) => {
+        w.jobs.publish.steps.push({
+          name: "Attest",
+          uses: "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8",
+          with: { "subject-path": "tooling/artifacts/npm/*.tgz" },
+        });
+      },
+      "must not attest GitHub-Release assets",
+    ],
+    ["gh release step", (w) => { w.jobs.publish.steps.push({ name: "Release", run: 'gh release create "$TAG" tooling/artifacts/npm/*.tgz' }); }, "must not create or upload a GitHub Release"],
+    ["release publisher step", (w) => { w.jobs.publish.steps.push({ name: "Release", run: "node tooling/scripts/publish-github-release.mjs publish" }); }, "must not create or upload a GitHub Release"],
+  ];
+  for (const [label, mutate, expected] of fixtures) {
+    assert.ok(
+      violationsOf(mutate).some((violation) => violation.includes(expected)),
+      `${label} must fail with '${expected}'`,
+    );
+  }
+});
+
+/** Runs the workflow's summary script with the given step outcomes. */
+const runSummary = (outcomes) => {
+  const workflow = parseYaml(readFileSync(path.join(REPO_ROOT, ".github/workflows/publish.yml"), "utf8"));
+  const step = workflow.jobs.summary.steps.find((candidate) => candidate.name === "Write the publication summary");
+  const work = mkdtempSync(path.join(tmpdir(), "publish-summary-"));
+  try {
+    const script = path.join(work, "summary.sh");
+    const summary = path.join(work, "summary.md");
+    writeFileSync(script, step.run);
+    writeFileSync(summary, "");
+    const result = bash(script, [], {
+      env: {
+        ...process.env,
+        GITHUB_STEP_SUMMARY: summary,
+        NPM_REGISTRY: NPMJS,
+        RELEASE_CHANNEL: "rc",
+        RELEASE_BRANCH: "develop",
+        RELEASE_VERSION: "0.1.0-rc5",
+        RELEASE_NPM_TAG: "rc",
+        PUBLISH_OUTCOME: outcomes[0],
+        CONVERGE_OUTCOME: outcomes[1],
+        DIST_TAGS_OUTCOME: outcomes[2],
+        REGISTRY_TEST_OUTCOME: outcomes[3],
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return readFileSync(summary, "utf8");
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+};
+
+test("publish workflow summary: classifies every outcome combination", () => {
+  const workflow = parseYaml(readFileSync(path.join(REPO_ROOT, ".github/workflows/publish.yml"), "utf8"));
+  const step = workflow.jobs.summary.steps.find((candidate) => candidate.name === "Write the publication summary");
+  assert.equal(step.if, "always()");
+  // Step outcomes reach the script through env only.
+  assert.doesNotMatch(step.run, /steps\./u);
+  assert.deepEqual(
+    [step.env.PUBLISH_OUTCOME, step.env.CONVERGE_OUTCOME, step.env.DIST_TAGS_OUTCOME, step.env.REGISTRY_TEST_OUTCOME],
+    [
+      "${{ needs.publish.result }}",
+      "${{ needs.verify.outputs.converge }}",
+      "${{ needs.verify.outputs.dist_tags }}",
+      "${{ needs.verify.outputs.registry_test }}",
+    ],
+  );
+
+  const cases = [
+    [["skipped", "skipped", "skipped", "skipped"], "Publication not verified", /not attempted/u],
+    [["", "", "", ""], "Publication not verified", /not attempted/u],
+    [["failure", "skipped", "skipped", "skipped"], "Publication not verified", /may already have accepted/u],
+    [["cancelled", "skipped", "skipped", "skipped"], "Publication not verified", /inspect the registry/u],
+    [["success", "", "", ""], "Accepted, verification not completed", /did not reach the convergence step/u],
+    [["success", "skipped", "skipped", "skipped"], "Accepted, verification not completed", /did not reach the convergence step/u],
+    [["success", "failure", "skipped", "skipped"], "Accepted, convergence failed", /inspect the job and registry/u],
+    [["success", "cancelled", "skipped", "skipped"], "Accepted, convergence failed", /inspect the job and registry/u],
+    [["success", "success", "failure", "skipped"], "Visible, verification failed", /dist-tags: failure/u],
+    [["success", "success", "success", "failure"], "Visible, verification failed", /registry consumer test: failure/u],
+    [["success", "success", "success", "success"], "Verified", /published: Visible/u],
+  ];
+  for (const [outcomes, expected, detail] of cases) {
+    const text = runSummary(outcomes);
+    const label = outcomes.join("/");
+    assert.ok(text.includes(`outcome: **${expected}**`), `${label}: ${text}`);
+    assert.match(text, detail, label);
+    if (expected === "Verified") {
+      assert.doesNotMatch(text, /Before retrying/u, label);
+    } else {
+      // Retry guidance for every non-Verified outcome, and "published" is
+      // reserved for Verified.
+      assert.match(text, /Versions are immutable/u, label);
+      assert.match(text, /Inspect the registry before re-dispatching/u, label);
+      assert.match(text, /never republishes an existing version/u, label);
+      assert.doesNotMatch(text, /\bpublished\b/iu, label);
+    }
+    if (expected.startsWith("Accepted,")) {
+      assert.doesNotMatch(text, /nothing (was|is) published|not published/iu, label);
+    }
+  }
+});
 test("publish workflow guard: the npm trusted-publishing CLI gate is active", () => {
   const workflow = parseYaml(
     readFileSync(path.join(REPO_ROOT, ".github/workflows/publish.yml"), "utf8"),
@@ -1426,7 +2199,12 @@ test("release scripts are byte-identical between catalog and disk (guard rails)"
     "wait-for-npm-packages.mjs",
     "npm-release-state.mjs",
     "generate-release-sbom.mjs",
+    "npm-package-identity.mjs",
   ]) {
     assert.ok(existsSync(path.join(SCRIPTS, script)), `${script} must exist`);
+  }
+  // The GitHub-Release window's companions are gone for good.
+  for (const script of ["verify-release-tag.mjs", "publish-github-release.mjs"]) {
+    assert.equal(existsSync(path.join(SCRIPTS, script)), false, `${script} must not exist`);
   }
 });

@@ -11,12 +11,16 @@ during the transition; deletion is performed by a **separate change in the
 This repository is the sole source of truth for the family. The criteria below
 are the handoff contract for the monorepo-side deletion change.
 
+The version pins and receipts below describe the pre-Ledger-9 extraction.
+They are historical evidence, not a certification of the Ledger 9 build
+or approval to delete the monorepo prototype.
+
 ## All of the following must hold before the monorepo duplicate is deleted
 
-1. **Core contract layer published.** `@midnight-ntwrk/credential-compact` is
-   published to the npm registry at the version this repository pins
-   (`0.2.0-rc1`), so the family's registry-clean dependency declaration is
-   satisfiable. **SATISFIED** — `credential-compact@0.2.0-rc1` is published.
+1. **Core contract layer published.** `@midnight-ntwrk/credential-compact` was
+   published to the npm registry at the version this repository then pinned
+   (`0.2.0`), so the family's registry-clean dependency declaration is
+   satisfiable. **SATISFIED** — `credential-compact@0.2.0` is published.
 
 2. **Registry-resolution consumer smoke is green.** This repository's CI smoke
    lane — with no local-path override — packs the family
@@ -40,8 +44,8 @@ are the handoff contract for the monorepo-side deletion change.
 ## What does **not**, by itself, authorize deletion
 
 This repository's consumer smoke is a **registry-resolution** proof: because
-`credential-compact@0.2.0-rc1` and `compact-runtime@0.16.0` are published —
-and the core RC is built against that same runtime, so the graph resolves a
+`credential-compact@0.2.0` and `compact-runtime@0.16.0` are published —
+and the core release is built against that same runtime, so the graph resolves a
 single shared instance — the
 isolated project resolves every dependency from the npm registry (there is no
 tarball-staged form, no `CORE_RC_TARBALL`, and no override). The

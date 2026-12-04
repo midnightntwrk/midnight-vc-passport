@@ -1,6 +1,6 @@
 {
   "name": "midnight-vc-passport",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -21,7 +21,7 @@
     "test:ci": "turbo run test:ci",
     "smoke": "pnpm --filter smoke-consumer smoke",
     "artifacts:pack": "bash ./tooling/scripts/pack-artifacts.sh",
-    "test:release-tooling": "node --test ./tooling/scripts/release-tooling.test.mjs ./tooling/scripts/new-scope-publish.test.mjs",
+    "test:release-tooling": "node --test ./tooling/scripts/release-tooling.test.mjs ./tooling/scripts/run-bounded-command.test.mjs ./tooling/scripts/isolated-npm.test.mjs ./tooling/scripts/release-artifact-handoff.test.mjs ./tooling/scripts/download-release-artifact.test.mjs",
     "all": "pnpm run check:security-workflows && pnpm run check:vulnerability-exceptions && pnpm run test:release-tooling && pnpm run lint && pnpm run typecheck && pnpm run build && pnpm run test:ci"
   },
   "devDependencies": {
@@ -32,7 +32,7 @@
     "@vitest/coverage-v8": "4.1.12",
     "eslint": "9.39.5",
     "eslint-config-prettier": "10.1.8",
-    "eslint-import-resolver-typescript": "3.10.1",
+    "eslint-import-resolver-typescript": "4.3.4",
     "eslint-plugin-import": "2.32.0",
     "eslint-plugin-prettier": "5.5.7",
     "eslint-plugin-simple-import-sort": "12.1.1",

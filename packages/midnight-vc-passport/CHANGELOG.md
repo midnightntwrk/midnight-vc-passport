@@ -12,6 +12,76 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Planned 1.0.0 (Draft)
+
+- Prepare the new-scope package `@midnightntwrk/midnight-vc-passport` for
+  stable publication. The compatible stable VC Compact pin and final package
+  contents must be verified before this draft becomes a release entry.
+- Preserve the generated API migration guidance below and revalidate the
+  packed-consumer round trip against the final stable dependency graph.
+
+### Changed
+
+- Adopt the Ledger 9 cohort: `credential-compact@1.0.0-rc1`,
+  `compact-runtime@0.21.0`, Compact 0.36.0 and its native runtime guard.
+- **Breaking generated API:** contextual circuits and `Contract.initialState`
+  return Promises. `contractReferenceLocations` and its type are removed;
+  the compiler exports `expectedVk`, `circuitSignatures` and
+  `declaredInterfaces`. All package entry points and synchronous pure
+  circuits remain. See the README for application migration and bounds of
+  the rc5 credential/proof compatibility evidence.
+
+## [0.1.0-rc5] - 2026-09-30
+
+Fifth release candidate of the `0.1.0` line, the first published through the
+mandatory npmjs path and **Verified** by the release workflow
+([run 36713241182](https://github.com/midnightntwrk/midnight-vc-passport/actions/runs/36713241182)):
+`npm install @midnight-ntwrk/midnight-vc-passport@0.1.0-rc5` (or `@rc`). npmjs
+is its only distribution channel; no GitHub Release was created.
+
+### Notes
+
+- No package-source changes since [`0.1.0-rc4`](#010-rc4---2026-09-30): this
+  candidate re-cuts the same contents.
+
+## [0.1.0-rc4] - 2026-09-30
+
+Fourth release candidate of the `0.1.0` line, and the first published to
+npmjs by the release workflow: `npm publish` was **Accepted** under the `rc`
+dist-tag and the version became **Visible** about four minutes later
+(`npm install @midnight-ntwrk/midnight-vc-passport@0.1.0-rc4`). It was also
+attached to the last interim
+[GitHub Release](https://github.com/midnightntwrk/midnight-vc-passport/releases/tag/v0.1.0-rc4).
+
+### Notes
+
+- No package-source changes since [`0.1.0-rc3`](#010-rc3---2026-09-30): this
+  candidate re-cuts the same contents.
+
+## [0.1.0-rc3] - 2026-09-30
+
+Third release candidate of the `0.1.0` line, published through the interim
+[GitHub-Release distribution window](https://github.com/midnightntwrk/midnight-vc-passport/releases/tag/v0.1.0-rc3)
+while the npmjs Trusted Publisher mapping is pending: install by the
+versioned release URL pinned in the package README. The release carries the
+tarball, `SHA256SUMS`, the SPDX SBOM, the contract report, and
+build-provenance attestations for every asset.
+
+### Notes
+
+- No package-source changes since [`0.1.0-rc2`](#010-rc2---2026-09-28): this
+  candidate re-cuts the same contents (repository/tooling documentation and
+  openspec sync only).
+
+## [0.1.0-rc2] - 2026-09-28
+
+Second release candidate of the `0.1.0` line, published through the interim
+[GitHub-Release distribution window](https://github.com/midnightntwrk/midnight-vc-passport/releases/tag/v0.1.0-rc2)
+while the npmjs Trusted Publisher mapping is pending: install by the
+versioned release URL pinned in the package README. The release carries the
+tarball, `SHA256SUMS`, the SPDX SBOM, the contract report, and
+build-provenance attestations for every asset.
+
 ### Security
 
 - Hardened install posture inherited from the repository: registry-only,
@@ -20,8 +90,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Bumped the core contract dependency to
-  **`@midnight-ntwrk/credential-compact@0.2.0-rc1`** (was `0.1.0-rc3`). The
-  new RC is compiled with the same Compact 0.31.1 toolchain and pins the same
+  **`@midnight-ntwrk/credential-compact@0.2.0`** (was `0.1.0-rc3`; tracked
+  `0.2.0-rc1` during development, whose published contents are identical to
+  the stable `0.2.0` apart from the version field). The new core is compiled with the same Compact 0.31.1 toolchain and pins the same
   `@midnight-ntwrk/compact-runtime@0.16.0` as this package, so the dependency
   graph resolves a single shared runtime instance (the former private 0.15.0
   runtime residency required by rc3 is gone).
