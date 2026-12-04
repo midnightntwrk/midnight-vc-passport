@@ -26,7 +26,11 @@ stdenv.mkDerivation {
 
   outputHashMode = "recursive";
   outputHashAlgo = "sha256";
-  outputHash = "sha256-4uRtwumGY3dToZWf+HU3d9Esp62YaVjc7vGTrXfpAtA=";
+  outputHash =
+    if stdenv.hostPlatform.isDarwin then
+      "sha256-CgSbFjsN2BnfeUByERn/Tl+EnmXwnVN6FjIPFWhyWWQ="
+    else
+      "sha256-1DNJYBqvWqC3hLuH1fg1IBYgHByyoRiVtbpvg7P1xSE=";
 
   dontUnpack = true;
   dontConfigure = true;
@@ -56,10 +60,17 @@ stdenv.mkDerivation {
 
     corepack pnpm fetch --store-dir "$out/pnpm-store"
 
+    # Project registrations point at the temporary build workspace and encode
+    # its path; they are not needed for an offline install.
+    rm -rf "$out/pnpm-store/v10/projects"
+
     # pnpm stamps wall-clock `checkedAt` into the store index; zero them so the
     # fixed-output hash is reproducible across machines.
     find "$out/pnpm-store/v10/index" -type f -name '*.json' \
       -exec sed -i 's/"checkedAt":[0-9]*/"checkedAt":0/g' {} +
+
+    # pnpm can leave different empty index buckets depending on execution order.
+    find "$out/pnpm-store" -depth -type d -empty -delete
 
     runHook postBuild
   '';

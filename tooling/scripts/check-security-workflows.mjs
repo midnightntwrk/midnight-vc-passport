@@ -289,7 +289,14 @@ export const assertPublishWorkflow = (workflow, relativePath) => {
   const evidence = (jobs.build?.steps ?? []).find((step) => step.id === "evidence");
   if (!String(evidence?.uses ?? "").startsWith("actions/upload-artifact@") || evidence?.if !== undefined || evidence?.with?.path !== "tooling/artifacts/") violations.push("build must upload the release evidence unconditionally");
   const publication = (jobs.publish?.steps ?? []).find((step) => step.id === "publish");
-  if (publication?.env?.VERIFIED_TARBALL !== "${{ steps.artifact.outputs.tarball }}" || publication?.env?.PASSPORT_PUBLISH_LOCKED !== "1" || publication?.env?.RELEASE_NPM_TAG !== "${{ needs.build.outputs.npm_tag }}" || publication.run !== 'bash tooling/scripts/publish-npm-packages.sh --npm-tag "$RELEASE_NPM_TAG" --tarball "$VERIFIED_TARBALL"') violations.push("publication must use the verified tarball in locked mode");
+  const expectedPublication = [
+    "set -euo pipefail",
+    'bash tooling/scripts/publish-npm-packages.sh --npm-tag "$RELEASE_NPM_TAG" --tarball "$VERIFIED_TARBALL"',
+    `echo "completed_at=$(node -p 'Date.now()')" >> "$GITHUB_OUTPUT"`,
+  ].join("\n");
+  if (publication?.env?.VERIFIED_TARBALL !== "${{ steps.artifact.outputs.tarball }}" || publication?.env?.PASSPORT_PUBLISH_LOCKED !== "1" || publication?.env?.RELEASE_NPM_TAG !== "${{ needs.build.outputs.npm_tag }}" || publication?.run?.trim() !== expectedPublication) violations.push("publication must use the verified tarball in locked mode and record completion time");
+  const convergence = (jobs.verify?.steps ?? []).find((step) => step.id === "converge");
+  if (jobs.publish?.outputs?.completed_at !== "${{ steps.publish.outputs.completed_at }}" || convergence?.env?.PUBLISH_COMPLETED_AT !== "${{ needs.publish.outputs.completed_at }}") violations.push("convergence must use the publisher completion timestamp");
   if ((jobs.publish?.steps ?? []).some((step) => /pnpm|compact|artifacts:pack/u.test(String(step.run ?? "")) || /^(\.\/|\$\/)/u.test(String(step.uses ?? "")))) violations.push("publisher must not run repository build code");
 
   // No npm token anywhere: trusted publishing authenticates through the

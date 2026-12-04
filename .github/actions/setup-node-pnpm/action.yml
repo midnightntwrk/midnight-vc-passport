@@ -47,7 +47,7 @@ runs:
       run: corepack enable
 
     - name: Set up Node.js with pnpm cache
-      uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version-file: ${{ inputs.node-version-file }}
         cache: pnpm
@@ -56,7 +56,7 @@ runs:
 
     - name: Set up Compact toolchain
       if: inputs.compact-version != ''
-      uses: midnightntwrk/setup-compact-action@43f89f99939f716f68c1c56b2a12bba044407bfd # ratchet:midnightntwrk/setup-compact-action@v1
+      uses: midnightntwrk/setup-compact-action@0607cf2cdf94c6f6ab71fdd3cb075e8365016c26 # main, includes cache v6.1.0 and token support
       with:
         compact-version: ${{ inputs.compact-version }}
         github-token: ${{ inputs.github-token }}
