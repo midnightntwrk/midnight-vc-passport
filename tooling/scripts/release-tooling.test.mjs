@@ -55,7 +55,7 @@ import { contractViolations } from "./check-release-package-contract.mjs";
 import { catalogViolations, workspaceCatalog } from "./workspace-catalog.mjs";
 import { parseConsumerArgs, readTarballManifest, releaseAgePolicy, testRegistry } from "./test-release-package-consumers.mjs";
 import { downloadTarball, readTarballEntries, tarballIntegrity, verifyPayloadIdentity } from "./npm-package-identity.mjs";
-import { parseWaitArgs, waitForVisible } from "./wait-for-npm-packages.mjs";
+import { parseWaitArgs, resolveStart, waitForVisible } from "./wait-for-npm-packages.mjs";
 import { packageVerificationCode } from "./generate-release-sbom.mjs";
 import { assertPublishWorkflow, externalActionPinningViolations } from "./check-security-workflows.mjs";
 import { parse as parseYaml } from "yaml";
@@ -1335,7 +1335,7 @@ const presentRead = (tags, overrides = {}) => ({
  * read issued at fake time `t` seconds; `latency(t)` (seconds) advances the
  * clock during that read. Returns the outcome plus the observed sleeps.
  */
-const runGate = async ({ read, latency = () => 0, npmTag = "rc", payloadMatch = true }) => {
+const runGate = async ({ read, latency = () => 0, payloadLatency = 0, npmTag = "rc", payloadMatch = true }) => {
   let clock = 0;
   const sleeps = [];
   const reads = [];
@@ -1356,10 +1356,12 @@ const runGate = async ({ read, latency = () => 0, npmTag = "rc", payloadMatch = 
       clock += latency(t) * 1000;
       return read(t);
     },
-    payload: async () =>
-      payloadMatch
+    payload: async () => {
+      clock += payloadLatency * 1000;
+      return payloadMatch
         ? { match: true, method: "integrity", differences: [] }
-        : { match: false, method: "content", differences: ["package/dist/index.js: content differs"] },
+        : { match: false, method: "content", differences: ["package/dist/index.js: content differs"] };
+    },
     log: () => {},
   }).then(
     () => ({ ok: true }),
@@ -1376,6 +1378,35 @@ test("wait-for-npm-packages: defaults are the 300s / 30s budget with a bounded r
   assert.throws(() => parseWaitArgs(["--version", GATE_VERSION]), /--npm-tag is required/u);
   assert.throws(() => parseWaitArgs(["--version", GATE_VERSION, "--npm-tag", "rc", "--registry", "https://evil.example/"]), /locked/u);
   assert.throws(() => parseWaitArgs(["--version", GATE_VERSION, "--npm-tag", "rc", "--interval", "0"]), /--interval/u);
+});
+
+test("wait-for-npm-packages: validates the publisher completion timestamp", () => {
+  assert.equal(resolveStart("900", 1000), 900);
+  for (const value of [undefined, "", "-1", "1.5", "1001", "9007199254740992"]) {
+    assert.throws(() => resolveStart(value, 1000), /PUBLISH_COMPLETED_AT/u);
+  }
+});
+
+test("wait-for-npm-packages: payload verification must finish before the deadline", async () => {
+  const run = await runGate({
+    read: (t) => (t >= 270 ? presentRead({ rc: GATE_VERSION, latest: "0.1.0-rc3" }) : E404_READ),
+    latency: (t) => (t >= 270 ? 29 : 0),
+    payloadLatency: 2,
+  });
+  assert.equal(run.ok, false);
+  assert.equal(run.elapsed, 301);
+  assert.match(run.error.message, /payload was verified 301s.*after the 300s deadline/u);
+});
+
+test("wait-for-npm-packages: setup time consumes the publisher's deadline", async () => {
+  let reads = 0;
+  await assert.rejects(waitForVisible({
+    name: FAMILY, version: GATE_VERSION, npmTag: "rc", timeoutMs: 300_000,
+    intervalMs: 30_000, start: 1000, now: () => 301_001,
+    view: () => { reads += 1; return E404_READ; },
+    payload: async () => ({ match: true }), log: () => {},
+  }), /timed out after 300s/u);
+  assert.equal(reads, 0);
 });
 
 test("wait-for-npm-packages: visible at 240s succeeds", async () => {
@@ -1466,15 +1497,23 @@ test("wait-for-npm-packages: the CLI checks the packed payload through a mocked 
       MOCK_VIEW_TAGS: JSON.stringify({ rc: GATE_VERSION, latest: "0.1.0-rc3" }),
       MOCK_VIEW_INTEGRITY: tarballIntegrity(readFileSync(tarball)),
     };
-    const visible = node([path.join(SCRIPTS, "wait-for-npm-packages.mjs"), ...args], { env });
+    delete env.PUBLISH_COMPLETED_AT;
+    const invoke = (overrides = {}) => node([path.join(SCRIPTS, "wait-for-npm-packages.mjs"), ...args], {
+      env: { ...env, PUBLISH_COMPLETED_AT: String(Date.now()), ...overrides },
+    });
+    const missing = node([path.join(SCRIPTS, "wait-for-npm-packages.mjs"), ...args], { env });
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /PUBLISH_COMPLETED_AT/u);
+
+    const visible = invoke();
     assert.equal(visible.status, 0, visible.stderr);
     assert.match(visible.stdout, /is Visible after/u);
 
-    const absent = node([path.join(SCRIPTS, "wait-for-npm-packages.mjs"), ...args], { env: { ...env, MOCK_VIEW_VERSION: "" } });
+    const absent = invoke({ MOCK_VIEW_VERSION: "" });
     assert.equal(absent.status, 1);
     assert.match(absent.stderr, /timed out/u);
 
-    const broken = node([path.join(SCRIPTS, "wait-for-npm-packages.mjs"), ...args], { env: { ...env, MOCK_VIEW_BROKEN: "1" } });
+    const broken = invoke({ MOCK_VIEW_BROKEN: "1" });
     assert.equal(broken.status, 1);
     assert.match(broken.stderr, /not a recognised E404/u);
   } finally {
@@ -1964,6 +2003,8 @@ test("publish workflow guard: artifact handoff and privilege separation cannot b
     (w) => { w.jobs.publish.steps.find((step) => step.id === "artifact").env.EXPECTED_CHECKSUMS_SHA256 = "unverified"; },
     (w) => { w.jobs.publish.steps.find((step) => step.id === "publish").env.VERIFIED_TARBALL = "unverified.tgz"; },
     (w) => { w.jobs.publish.steps.find((step) => step.id === "publish").run += "; echo unexpected"; },
+    (w) => { delete w.jobs.publish.outputs.completed_at; },
+    (w) => { delete w.jobs.verify.steps.find((step) => step.id === "converge").env.PUBLISH_COMPLETED_AT; },
     (w) => { w.jobs.publish.steps.find((step) => step.id === "artifact").if = "${{ false }}"; },
     (w) => { w.jobs.publish.steps[0].with["sparse-checkout"] = "."; },
     (w) => { w.jobs.publish.steps.push({ run: "pnpm run build" }); },
