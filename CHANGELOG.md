@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - First stable release of `@midnightntwrk/midnight-vc-passport`. See the
   [release notes and evidence](docs/release-notes/passport-1.0.0-draft.md).
 
+## Earlier Changes
+
 ### Changed
 
 - Align CI, publication and Nix on Compact 0.36.0 for Ledger 9, with a
