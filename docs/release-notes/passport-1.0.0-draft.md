@@ -46,4 +46,3 @@ resolver interoperability, or compatibility with every historical credential
 or proof. This family uses `NoStatusBinding`; applications needing revocation
 or suspension must address status separately. Confirm any network, proof,
 wallet and resolver integration required by the consuming application.
-
