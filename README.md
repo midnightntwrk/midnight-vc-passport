@@ -20,19 +20,15 @@ source-level coupling to the monorepo.
 
 ## Installation
 
-Install the existing release-candidate line from npmjs. The coordinated
-`1.0.0` release remains pending upstream verification and release approval:
+Install the stable release from npmjs:
 
 ```sh
-npm install @midnightntwrk/midnight-vc-passport@rc
+npm install @midnightntwrk/midnight-vc-passport
 # or pin an exact version
-npm install @midnightntwrk/midnight-vc-passport@0.1.0-rc7
+npm install @midnightntwrk/midnight-vc-passport@1.0.0
 ```
 
-Release candidates are served under the `rc` dist-tag. Until the first stable
-release, `latest` currently resolves to `0.1.0-rc7`, a prerelease, so install
-with `@rc` or an exact version to
-get the newest candidate. See the
+Release candidates are served under the `rc` dist-tag. See the
 [publication runbook](docs/guides/npmjs-publication.md) for the release
 train (channels, branch rules, dist-tags, trusted publishing, and rollback).
 
@@ -69,11 +65,10 @@ the monorepo's openid transport package).
 This branch targets Ledger 9; the legacy-scope `0.1.0-rc5` is the
 pre-upgrade package. See [generated API and persisted data](packages/midnight-vc-passport/README.md#ledger-9-migration)
 for async contextual calls, removed metadata, and what the fixed rc5 vectors
-establish. The first stable Passport release has not yet been published.
-VC `1.0.0` is published; Passport's consumer smoke is off-chain compatibility
+establish. Passport `1.0.0` and VC `1.0.0` are published; Passport's consumer smoke is off-chain compatibility
 evidence, not proof of a DID or ledger deployment. See the
 [VC publish run](https://github.com/midnightntwrk/midnight-verifiable-credentials/actions/runs/47119217549)
-and the coordinated release evidence before promoting or publishing.
+and the [Passport release evidence](docs/release-notes/passport-1.0.0-draft.md).
 
 ## Development
 
