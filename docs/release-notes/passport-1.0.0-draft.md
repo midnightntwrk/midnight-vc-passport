@@ -1,18 +1,16 @@
-# Passport 1.0.0 Release Notes (Draft)
+# Passport 1.0.0 Release Notes
 
-**Draft only: not a publication announcement.** Replace every placeholder
-with evidence from the approved stable release, and recheck all statements
-against the released commit before publishing these notes. This document does
-not create a GitHub Release or authorize npm publication.
+Published to npm on 2026-12-04. This repository does not create GitHub Releases
+for new package versions; the existing filename is retained for old links.
 
 ## Release Details
 
 - Package: `@midnightntwrk/midnight-vc-passport`
-- Exact published version and Git tag: **TODO: verify after publication**
-- Release date and approved publication run: **TODO**
-- Registry tarball URL, integrity/digest and provenance: **TODO**
-- Stable VC Compact version, artifact identity and provenance: **TODO**
-- Source commit and final compatibility evidence: **TODO**
+- Version and signed annotated Git tag: `1.0.0`, `v1.0.0`.
+- Approved and verified [publication run](https://github.com/midnightntwrk/midnight-vc-passport/actions/runs/47271719630).
+- Source commit: `bfe195f029767fe5ccc0ed05e26e158ec63e3f20`.
+- [npm tarball](https://registry.npmjs.org/@midnightntwrk/midnight-vc-passport/-/midnight-vc-passport-1.0.0.tgz), SHA-256 `302987f5a7d761ee003a2c7083628f62e51018a2cc90481dec55c719d63a57ee`; npm provenance was verified against the publish workflow and source commit.
+- Stable dependency: `@midnightntwrk/credential-compact@1.0.0`, published by the [VC run](https://github.com/midnightntwrk/midnight-verifiable-credentials/actions/runs/47119217549), from commit `4db459115e39d8b6ef24bce09be18da7cb03e91f`.
 
 ## Overview
 
@@ -26,34 +24,25 @@ publication workflow does not create GitHub Releases.
 ## Migration
 
 1. Replace imports of the legacy-scoped Passport package with
-   `@midnightntwrk/midnight-vc-passport`. Install or pin only the exact stable
-   version verified in the final release details above.
+   `@midnightntwrk/midnight-vc-passport`. Install or pin version `1.0.0`.
 2. Update callers of contextual circuits and `Contract.initialState` to await
    their Promise results. `contractReferenceLocations` and its type are
    removed; generated exports include `expectedVk`, `circuitSignatures` and
    `declaredInterfaces`. Review the final package README and generated types
    against the actual released version before changing application code.
-3. Use a compatible, verified VC Compact dependency and rerun consumer and
-   integration tests. Do not infer the final dependency version or provenance
-   from an earlier release candidate.
+3. Use VC Compact `1.0.0` and rerun consumer and integration tests.
 
 ## Evidence And Limitations
 
 The [earlier VC RC3 intake CI](https://github.com/midnightntwrk/midnight-vc-passport/actions/runs/46877160456)
 passed a clean packed-consumer, strict declaration, and off-chain
 issuance/presentation/verification smoke round trip, including fresh synthetic
-and fixed rc5 vectors. That evidence is for a candidate, not
-for the eventual stable package; **TODO: link the final stable run and record
-its exact dependency graph and results**.
+and fixed rc5 vectors. That evidence is for a candidate; the stable
+[publication run](https://github.com/midnightntwrk/midnight-vc-passport/actions/runs/47271719630)
+performed release verification against the published package.
 
 Off-chain tests do not establish deployment, on-chain proof verification,
 resolver interoperability, or compatibility with every historical credential
 or proof. This family uses `NoStatusBinding`; applications needing revocation
 or suspension must address status separately. Confirm any network, proof,
 wallet and resolver integration required by the consuming application.
-
-Before release, verify the stable VC package and provenance, audit the final
-resolved dependency graph, confirm the npm trusted publisher and protected
-environment, obtain required human approvals, and complete the release
-runbook's registry payload and consumer checks. Record the results above rather
-than treating this draft or prior RC evidence as proof of publication.

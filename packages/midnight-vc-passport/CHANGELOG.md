@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to the
-`@midnight-ntwrk/midnight-vc-passport` package will
+`@midnightntwrk/midnight-vc-passport` package will
 be documented in this file. Repository-level changes (CI, tooling, docs) are
 tracked in the [root changelog](../../CHANGELOG.md); this file tracks what
 ships in the published tarball.
@@ -12,17 +12,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Planned 1.0.0 (Draft)
+## [1.0.0] - 2026-12-04
 
-- Prepare the new-scope package `@midnightntwrk/midnight-vc-passport` for
-  stable publication. The compatible stable VC Compact pin and final package
-  contents must be verified before this draft becomes a release entry.
-- Preserve the generated API migration guidance below and revalidate the
-  packed-consumer round trip against the final stable dependency graph.
+- Published the first stable new-scope package with VC Compact 1.0.0.
 
 ### Changed
 
-- Adopt the Ledger 9 cohort: `credential-compact@1.0.0-rc1`,
+- Adopt the Ledger 9 cohort: `@midnightntwrk/credential-compact@1.0.0`,
   `compact-runtime@0.21.0`, Compact 0.36.0 and its native runtime guard.
 - **Breaking generated API:** contextual circuits and `Contract.initialState`
   return Promises. `contractReferenceLocations` and its type are removed;
