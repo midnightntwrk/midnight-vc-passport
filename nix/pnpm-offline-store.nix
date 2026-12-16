@@ -28,9 +28,9 @@ stdenv.mkDerivation {
   outputHashAlgo = "sha256";
   outputHash =
     if stdenv.hostPlatform.isDarwin then
-      "sha256-CgSbFjsN2BnfeUByERn/Tl+EnmXwnVN6FjIPFWhyWWQ="
+      "sha256-wc+kpi+d4eKy2aZTprhtK2rHrsPoksyu8LLy+QvNO0w="
     else
-      "sha256-1DNJYBqvWqC3hLuH1fg1IBYgHByyoRiVtbpvg7P1xSE=";
+      "sha256-jeBlfcraycZG7tlymhSD7waQzfI8tuR1kUUe55GrPYY=";
 
   dontUnpack = true;
   dontConfigure = true;

@@ -1622,11 +1622,10 @@ test("test-release-package-consumers: registry installs retry up to 3 attempts, 
   assert.equal(exhausted.state.roundTrips, 0);
 });
 test("test-release-package-consumers: clean projects mirror the workspace release-age policy", () => {
-  // The real workspace: floor and first-party exclusion mirrored, plus the
-  // package under test (registry mode installs it moments after publishing).
+  // The real workspace: floor mirrored, plus the package under test
+  // (registry mode installs it moments after publishing).
   const policy = releaseAgePolicy();
   assert.ok(Number.isInteger(policy.minimumReleaseAge) && policy.minimumReleaseAge > 0);
-  assert.ok(policy.minimumReleaseAgeExclude.includes("@midnightntwrk/credential-compact@1.0.0"));
   assert.ok(policy.minimumReleaseAgeExclude.includes(FAMILY));
 
   // Fail closed without a floor.

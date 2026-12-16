@@ -217,10 +217,8 @@ instance. This test does not authorize removal of the monorepo prototype.
 
 The Ledger 9 build pins `credential-compact@1.0.0` and
 `compact-runtime@0.21.0` together. The published `0.1.0-rc5` is the
-pre-upgrade line. A consumer applying a seven-day release-age policy without
-the producer's existing core exemption must wait for that exact core version
-to satisfy its own floor. No exemptions or overrides are required of consumers;
-the producer's lockfile and reviewed exclusions do not propagate.
+pre-upgrade line. Consumer release-age policies apply independently; the
+producer's lockfile and workspace overrides do not propagate.
 
 **Generated API (breaking vs rc5).** All five package entry points remain.
 Contextual `Contract.initialState(...)` and `Contract.circuits.*(...)` now
@@ -229,9 +227,8 @@ return Promises: await them. `pureCircuits.*` remains synchronous.
 are no longer generated or re-exported. Do not treat the new
 `expectedVk`, `circuitSignatures`, and `declaredInterfaces` exports as
 substitutes for source locations. The managed subpath and the package's
-re-exports expose the same generated module. Release version selection
-must account for these breaking changes; prefer a new pre-1.0 minor RC
-line rather than presenting this as an API-compatible rc5 refresh.
+re-exports expose the same generated module. These changes are included in
+the stable 1.0.0 release and are not an API-compatible rc5 refresh.
 
 **Persisted off-chain data.** Fixed synthetic credentials, issuer and holder
 proofs, and a presentation/request from the published rc5 archive verify
@@ -301,19 +298,15 @@ consistency).
 
 ## Installing from npmjs
 
-Install the existing release-candidate line from npmjs. The coordinated
-`1.0.0` release remains pending upstream verification and release approval:
+Install the stable release from npmjs:
 
 ```sh
-npm install @midnightntwrk/midnight-vc-passport@rc
+npm install @midnightntwrk/midnight-vc-passport
 # or pin an exact version
-npm install @midnightntwrk/midnight-vc-passport@0.1.0-rc7
+npm install @midnightntwrk/midnight-vc-passport@1.0.0
 ```
 
-Release candidates are served under the `rc` dist-tag. Until the first stable
-release, `latest` currently resolves to `0.1.0-rc7`, a prerelease, so install
-with `@rc` or an exact version to
-get the newest candidate. See the
+Release candidates are served under the `rc` dist-tag. See the
 [publication runbook](../../docs/guides/npmjs-publication.md) for the release
 train (channels, branch rules, dist-tags, trusted publishing, and rollback).
 
