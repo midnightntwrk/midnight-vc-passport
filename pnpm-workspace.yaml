@@ -9,17 +9,7 @@ packages:
 blockExoticSubdeps: true
 minimumReleaseAge: 10080
 trustPolicy: no-downgrade
-minimumReleaseAgeExclude:
-  [
-    # Renovate security update: pnpm@10.34.5
-    pnpm@10.34.5,
-    # GHSA-ghv9-86vm-4v8m: remove this exact exception after 2026-12-05
-    # 18:49 UTC, when the patched release is more than seven days old.
-    'cross-spawn@7.1.0',
-    # Verified stable VC release: remove this exact maturity exception after
-    # 2026-12-10 13:55 UTC. Clean-consumer checks mirror the workspace policy.
-    '@midnightntwrk/credential-compact@1.0.0'
-  ]
+minimumReleaseAgeExclude: []
 trustPolicyExclude: []
 
 # Advisory-driven overrides for vulnerable development dependencies. The
@@ -27,7 +17,9 @@ trustPolicyExclude: []
 overrides:
   nanoid: 3.3.20
   # Windows command-injection fix for ESLint's transitive dependency.
-  'cross-spawn@^7.0.0': 7.1.0
+  'cross-spawn@^7.0.0': 7.1.2
+  # Patch minimatch 11's development-tool denial-of-service advisory.
+  'minimatch@>=11 <12': 11.0.12
   # Patched versions for high-severity transitive development-tool advisories.
   source-map-js: 1.2.2
   brace-expansion@1: 1.1.21
