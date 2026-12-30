@@ -19,7 +19,7 @@ overrides:
   # Windows command-injection fix for ESLint's transitive dependency.
   'cross-spawn@^7.0.0': 7.1.2
   # Patch minimatch 11's development-tool denial-of-service advisory.
-  'minimatch@>=11 <12': 11.0.12
+  'minimatch@>=11 <12': 11.0.25
   # Patched versions for high-severity transitive development-tool advisories.
   source-map-js: 1.2.2
   brace-expansion@1: 1.1.21
